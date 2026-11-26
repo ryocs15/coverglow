@@ -30,7 +30,7 @@ Reply to the user in the language they write in (the maintainer writes in Turkis
   the installer silently (`installer_args()`: `/VERYSILENT /DIR=<exe folder> /RELAUNCH=1`, scope from the folder); `Coverglow.iss` restarts the app.
 - **UI parts:** `_render_base` / `_render_mini` / `_render_queue` (tabs: queue, recent, lyrics, stats),
   `_render_stats`, `Toast` (track toast + short indicator via `show_message`; corner `cfg["toast_pos"]`, time
-  `cfg["toast_secs"]`, shown on the foreground window's monitor, hover keeps it, next button / click opens Spotify), `MenuPanel` (right-click
+  `cfg["toast_secs"]`, shown on the foreground window's monitor, hover keeps it, next button skips, a click opens Spotify unless `cfg["toast_open"]` is off), `MenuPanel` (right-click
   menu: defined by dicts in `items()`; kinds: quick, nav, toggle, seg, swatch, radio, action, info, header,
   sep, title), `_Dialog`-based windows (`SearchDialog`, `AlarmDialog`, `RecapWindow`), `ConnectDialog`.
 - **Colors:** Material You palette from the album cover (`self.pal`). Keys: primary, on_primary,

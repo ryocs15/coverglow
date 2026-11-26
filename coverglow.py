@@ -286,13 +286,15 @@ STRINGS = {
         "need_scope": "Bu özellik için hesabı bir kez yeniden bağla (yeni izin gerekiyor).",
         # yeni menü
         "mn_appearance": "Görünüm", "mn_transparency": "Şeffaflık", "mn_widget": "Widget",
-        "mn_notif": "Bildirim ve kısayollar", "mn_account": "Spotify hesabı",
+        "mn_notif": "Bildirimler", "m_topen": "Bildirime tıklayınca Spotify'ı aç",
+        "mh_toast": "Şarkı bildirimi", "mh_remind": "Hatırlatma", "mh_place": "Konum ve davranış",
+        "mh_anim": "Animasyon", "mh_list": "Liste", "mn_account": "Spotify hesabı",
         "mn_language": "Dil", "mn_share": "Şarkıyı paylaş", "acc_on": "Bağlı",
         "acc_off": "Bağlı değil", "q_search": "Ara", "q_mini": "Mini", "q_lock": "Kilitle",
         "q_share": "Paylaş", "q_open": "Spotify", "off": "Kapalı", "on": "Açık",
         "sleep_left": "{m} dk kaldı", "seg_desktop": "Masaüstü", "seg_top": "Her zaman üstte",
         "m_rows_s": "Listedeki satır", "m_idle_s": "Fare uzaktayken", "m_reconnect": "Yeniden bağla",
-        "hk_list": "KISAYOLLAR", "m_fps": "Animasyon akıcılığı", "m_ui": "Tasarım",
+        "hk_list": "Kısayollar", "m_fps": "Animasyon akıcılığı", "m_ui": "Tasarım",
         "sd_dur": "Süre", "sd_liked": "Beğeni", "sd_yours": "SENİN DİNLEMEN",
         "sd_open": "Spotify'da aç", "sd_first": "Bu şarkıyı ilk kez dinliyorsun 🎧",
         "sd_album": "Albüm", "sd_single": "Single", "sd_comp": "Derleme", "sd_type": "Tür",
@@ -422,13 +424,15 @@ STRINGS = {
         "al_save": "Save", "al_fired": "Good morning! Alarm playing",
         "need_scope": "Reconnect your account once to use this (needs a new permission).",
         "mn_appearance": "Appearance", "mn_transparency": "Transparency", "mn_widget": "Widget",
-        "mn_notif": "Notifications & shortcuts", "mn_account": "Spotify account",
+        "mn_notif": "Notifications", "m_topen": "Clicking the notification opens Spotify",
+        "mh_toast": "Song notification", "mh_remind": "Reminder", "mh_place": "Placement & behavior",
+        "mh_anim": "Animation", "mh_list": "List", "mn_account": "Spotify account",
         "mn_language": "Language", "mn_share": "Share song", "acc_on": "Connected",
         "acc_off": "Not connected", "q_search": "Search", "q_mini": "Mini", "q_lock": "Lock",
         "q_share": "Share", "q_open": "Spotify", "off": "Off", "on": "On",
         "sleep_left": "{m} min left", "seg_desktop": "Desktop", "seg_top": "Always on top",
         "m_rows_s": "Rows in list", "m_idle_s": "When mouse is away", "m_reconnect": "Reconnect",
-        "hk_list": "SHORTCUTS", "m_fps": "Animation smoothness", "m_ui": "Design",
+        "hk_list": "Shortcuts", "m_fps": "Animation smoothness", "m_ui": "Design",
         "sd_dur": "Duration", "sd_liked": "Liked", "sd_yours": "YOUR LISTENING",
         "sd_open": "Open in Spotify", "sd_first": "First time listening to this one 🎧",
         "sd_album": "Album", "sd_single": "Single", "sd_comp": "Compilation", "sd_type": "Type",
@@ -2521,6 +2525,7 @@ class App:
         self.cfg.setdefault("notify", True)
         self.cfg.setdefault("toast_pos", "br")    # corner: br / tr / bl / tl
         self.cfg.setdefault("toast_secs", 3.5)
+        self.cfg.setdefault("toast_open", True)   # clicking the track toast opens Spotify
         self.cfg.setdefault("list_tab", "queue")
         self.cfg.setdefault("accent", "auto")
         self.cfg.setdefault("bg", "solid")
@@ -5577,14 +5582,15 @@ class Toast:
         self._track = True
 
     def _clicked(self, e=None):
-        """Track toast: the next button skips (toast stays briefly), elsewhere opens Spotify.
+        """Track toast: the next button skips (toast stays briefly), elsewhere opens Spotify
+        (or only closes the toast, setting toast_open).
         Messages: their own on_click, if any."""
         fn, self.on_click = self.on_click, None
         if self._track and e is not None and e.x / self.app.S >= self.TW - 56:
             self.app.media.command("next")
             self._hold_until = time.monotonic() + 0.6
             return
-        if self._track and fn is None:
+        if self._track and fn is None and self.app.cfg.get("toast_open", True):
             fn = open_spotify
         self.hide()
         if fn:
@@ -5721,7 +5727,7 @@ MI = {"search": "", "mini": "", "lock": "", "share": "",
       "open": "", "look": "", "widget": "",
       "notif": "", "sleep": "", "alarm": "", "device": "",
       "account": "", "lang": "", "close": "", "import": "",
-      "link": "", "image": "", "auto": ""}
+      "link": "", "keys": "", "image": "", "auto": ""}
 
 
 class MenuPanel:
@@ -5962,9 +5968,13 @@ class MenuPanel:
                  "value": "", "page": "devices"},
                 {"t": "action", "id": "a_hist", "icon": "\ue81c", "label": T("hs_menu"),
                  "do": self._then_close(lambda: HistoryDialog(app))},
+                {"t": "toggle", "id": "t_duck", "label": T("m_duck"), "on": c["duck"],
+                 "set": lambda v: app._set("duck", v)},
                 {"t": "header", "label": T("mh_app")},
                 {"t": "nav", "id": "p_notif", "icon": MI["notif"], "label": T("mn_notif"),
-                 "value": "", "page": "notif"},
+                 "value": T("on") if c["notify"] else T("off"), "page": "notif"},
+                {"t": "nav", "id": "p_keys", "icon": MI["keys"], "label": T("m_hotkeys"),
+                 "value": T("on") if c["hotkeys"] else T("off"), "page": "keys"},
                 {"t": "nav", "id": "p_acc", "icon": MI["account"], "label": T("mn_account"),
                  "value": T("acc_on") if app.web.connected else T("acc_off"), "page": "account"},
                 {"t": "nav", "id": "p_lang", "icon": MI["lang"], "label": T("mn_language"),
@@ -5977,7 +5987,7 @@ class MenuPanel:
                 {"t": "action", "id": "a_close", "icon": MI["close"], "label": T("m_close"),
                  "value": f"v{APP_VERSION}", "do": self._then_close(app.root.destroy)}]
         title = {"look": T("mn_appearance"),
-                 "widget": T("mn_widget"), "notif": T("mn_notif"), "sleep": T("m_sleep"),
+                 "widget": T("mn_widget"), "notif": T("mn_notif"), "keys": T("m_hotkeys"), "sleep": T("m_sleep"),
                  "alarm": T("m_alarm"), "devices": T("m_devices"), "account": T("mn_account"),
                  "lang": T("mn_language"), "share": T("mn_share")}[page]
         out = [{"t": "title", "label": title}]
@@ -6014,6 +6024,7 @@ class MenuPanel:
             ]
         elif page == "widget":
             out += [
+                {"t": "header", "label": T("mh_place")},
                 {"t": "seg", "id": "s_layer", "label": T("m_layer"), "value": c["mode"],
                  "options": [("desktop", T("seg_desktop")), ("top", T("seg_top"))],
                  "set": app._set_mode},
@@ -6021,6 +6032,9 @@ class MenuPanel:
                  "set": lambda v: app._toggle_mini()},
                 {"t": "toggle", "id": "t_lock", "label": T("m_lock"), "on": c["locked"],
                  "set": lambda v: app._set("locked", v)},
+                {"t": "toggle", "id": "t_start", "label": T("m_startup"),
+                 "on": app._startup_on(), "set": app._set_startup},
+                {"t": "header", "label": T("mh_anim")},
                 {"t": "toggle", "id": "t_wave", "label": T("m_wave"), "on": c["wave"],
                  "set": lambda v: app._set("wave", v)},
                 {"t": "toggle", "id": "t_react", "label": T("m_react"), "on": c["react"],
@@ -6028,16 +6042,16 @@ class MenuPanel:
                 {"t": "seg", "id": "s_fps", "label": T("m_fps"), "value": c["fps"],
                  "options": [(30, T("fps_30")), (60, T("fps_60"))],
                  "set": lambda v: app._set("fps", v)},
+                {"t": "header", "label": T("mh_list")},
                 {"t": "toggle", "id": "t_list", "label": T("m_showlist").split(" (")[0],
                  "on": c["show_queue"], "set": lambda v: app._set("show_queue", v)},
                 {"t": "seg", "id": "s_rows", "label": T("m_rows_s"), "value": int(c["queue_rows"]),
                  "options": [(v, str(v)) for v in (2, 3, 4, 5)],
                  "set": lambda v: app._set("queue_rows", v)},
-                {"t": "toggle", "id": "t_start", "label": T("m_startup"),
-                 "on": app._startup_on(), "set": app._set_startup},
             ]
         elif page == "notif":
             out += [
+                {"t": "header", "label": T("mh_toast")},
                 {"t": "toggle", "id": "t_notify", "label": T("m_notify"), "on": c["notify"],
                  "set": lambda v: app._set("notify", v)},
                 {"t": "seg", "id": "s_tpos", "label": T("m_tpos"), "value": c["toast_pos"],
@@ -6047,19 +6061,22 @@ class MenuPanel:
                  "options": [(v, f"{v:g} {T('sec')}".replace(".", "," if LANG == "tr" else "."))
                              for v in (2, 3.5, 6, 10)],
                  "set": lambda v: app._set("toast_secs", v), "disabled": not c["notify"]},
+                {"t": "toggle", "id": "t_topen", "label": T("m_topen"), "on": c["toast_open"],
+                 "set": lambda v: app._set("toast_open", v), "disabled": not c["notify"]},
                 {"t": "action", "id": "a_tprev", "icon": MI["notif"], "label": T("m_tprev"),
                  "disabled": not c["notify"],
                  "do": lambda: app.toast.show(app.st if app.st.get("title") else
                                               {"title": "Coverglow", "artist": APP_VERSION})},
-                {"t": "toggle", "id": "t_osd", "label": T("m_osd"), "on": c["osd"],
-                 "set": lambda v: app._set("osd", v)},
+                {"t": "header", "label": T("mh_remind")},
                 {"t": "toggle", "id": "t_mem", "label": T("m_memory"), "on": c["memory"],
                  "set": lambda v: app._set("memory", v)},
-                {"t": "toggle", "id": "t_duck", "label": T("m_duck"), "on": c["duck"],
-                 "set": lambda v: app._set("duck", v)},
-                {"t": "sep"},
+            ]
+        elif page == "keys":
+            out += [
                 {"t": "toggle", "id": "t_hk", "label": T("hk_enable"), "on": c["hotkeys"],
                  "set": app._set_hotkeys},
+                {"t": "toggle", "id": "t_osd", "label": T("m_osd"), "on": c["osd"],
+                 "set": lambda v: app._set("osd", v)},
                 {"t": "header", "label": T("hk_list")},
             ] + [{"t": "info", "label": T(key), "value": keys} for *_x, keys, key in HOTKEYS]
         elif page == "sleep":
