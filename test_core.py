@@ -248,7 +248,7 @@ def test_duck_never_ratchets_the_volume_down():
     vol = SimpleNamespace(v=0.8, talk=0.0)
     vol.get, vol.set = (lambda: vol.v), (lambda x: setattr(vol, "v", x))
     vol.peak = lambda names: vol.talk
-    cfg = type("C", (dict,), {"save": lambda self: None})(react=False, duck=True, duck_apps=["discord.exe"])
+    cfg = type("C", (dict,), {"save": lambda self: None})(react=False, duck=True, duck_apps=["discord.exe"], duck_level=30)
     app = SimpleNamespace(cfg=cfg, volume=vol, _vol_pending=None, level=0.0, _lvl_lo=None,
                           _duck=None, _duck_fade=None, sleep_fade=None, _alarm_fade=None)
     app._vol_mark = lambda v: s.App._vol_mark(app, v)
@@ -287,6 +287,36 @@ def test_stats_save_keeps_newest_and_skips_missing_artist():
         assert json.load(open(s.STATS_PATH, encoding="utf-8")) == app.stats
     finally:
         s.STATS_PATH = old
+
+
+def test_lyrics_timing_is_per_song():
+    app = SimpleNamespace(cfg={"lyrics_off": {}}, lyrics=s.Lyrics(), _position=lambda: (10.0, 99))
+    app._lyric_off = lambda: s.App._lyric_off(app)
+    app._set = app.cfg.__setitem__
+    app.lyrics.synced, app.lyrics._lines = True, [(0.0, "a"), (10.0, "b")]
+    app.lyrics.key = ("Song", "Artist")
+    assert s.App._lyric_index(app) == 1
+    s.App._shift_lyrics(app, 0.25); s.App._shift_lyrics(app, 0.25)
+    assert app.cfg["lyrics_off"] == {"Song\tArtist": 0.5} and s.App._lyric_index(app) == 0
+    app.lyrics.key = ("Other", "Artist")
+    assert s.App._lyric_index(app) == 1
+    app.lyrics.key = ("Song", "Artist")
+    s.App._shift_lyrics(app, 0)
+    assert app.cfg["lyrics_off"] == {}
+
+
+def test_playlists_load_all_pages():
+    web = s.SpotifyWeb({})
+    web.cfg.update(client_id="x", refresh_token="x", scopes="playlist-read-private")
+    pages = {0: {"items": [None, {"name": "A", "uri": "u1", "images": None, "owner": None, "tracks": {"total": 3}}],
+                 "next": "more"},
+             50: {"items": [{"name": "B", "uri": "u2", "images": [{"url": "i"}], "items": {"total": 0}}]}}
+    web._api = lambda path: pages[int(path.rsplit("=", 1)[1])]
+    web._fetch_playlists()
+    assert [(p["name"], p["n"], p["url"]) for p in web.playlists] == [("A", 3, None), ("B", 0, "i")]
+    web._api = lambda path: 1 / 0
+    web._fetch_playlists()
+    assert web.playlists_err and len(web.playlists) == 2   # an error keeps the old list
 
 
 if __name__ == "__main__":

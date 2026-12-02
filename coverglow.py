@@ -154,7 +154,8 @@ IC_CAL, IC_VOL, IC_MUTE, IC_ALARM = "\uE787", "\uE767", "\uE74F", "\uEA8F"
 
 REDIRECT_URI = "http://127.0.0.1:8888/callback"
 SCOPES = ("user-read-playback-state user-read-currently-playing "
-          "user-library-read user-library-modify user-modify-playback-state")
+          "user-library-read user-library-modify user-modify-playback-state "
+          "playlist-read-private playlist-read-collaborative")
 APP_VERSION = "1.2.12"  # keep in sync with AppVersion in Coverglow.iss (test_core checks it)
 UA = f"Coverglow/{APP_VERSION} (+https://github.com/ryocs15/coverglow)"
 
@@ -266,7 +267,12 @@ STRINGS = {
         "wr_streak": "En uzun seri", "wr_copy": "Panoya kopyala", "wr_save": "Kaydet…",
         "wr_copied": "Görsel panoya kopyalandı",
         "weekdays": "Pazartesi Salı Çarşamba Perşembe Cuma Cumartesi Pazar",
-        "m_react": "Müziğe tepki veren dalga", "m_duck": "Discord'da konuşulunca Spotify'ı kıs",
+        "m_react": "Müziğe tepki veren dalga", "m_duck": "Konuşulunca Spotify'ı kıs",
+        "mn_duck": "Konuşmada ses kısma", "m_ducklvl": "Konuşurken Spotify sesi",
+        "mh_duckapps": "Dinlenen uygulamalar", "duck_hint": "Ses çıkaran uygulamalar burada görünür.",
+        "tab_lists": "Listeler", "pl_need1": "Çalma listelerini görmek için",
+        "pl_re2": "hesabı yeniden bağla.", "pl_empty": "Çalma listesi yok",
+        "pl_err": "Listeler alınamadı", "pl_n": "{n} şarkı", "ly_time": "Zamanlama",
         "m_osd": "Kısayolda ekran göstergesi",
         "m_tpos": "Bildirim yeri", "m_tsecs": "Bildirim süresi", "m_tprev": "Bildirimi önizle",
         "sec": "sn",
@@ -403,7 +409,12 @@ STRINGS = {
         "wr_streak": "Longest streak", "wr_copy": "Copy to clipboard", "wr_save": "Save…",
         "wr_copied": "Image copied to clipboard",
         "weekdays": "Monday Tuesday Wednesday Thursday Friday Saturday Sunday",
-        "m_react": "Wave reacts to music", "m_duck": "Lower Spotify when someone talks on Discord",
+        "m_react": "Wave reacts to music", "m_duck": "Lower Spotify during calls",
+        "mn_duck": "Lower while talking", "m_ducklvl": "Spotify volume while talking",
+        "mh_duckapps": "Apps to listen for", "duck_hint": "Apps that play sound show up here.",
+        "tab_lists": "Playlists", "pl_need1": "To see your playlists,",
+        "pl_re2": "reconnect your account.", "pl_empty": "No playlists",
+        "pl_err": "Couldn't load playlists", "pl_n": "{n} songs", "ly_time": "Timing",
         "m_osd": "On-screen display for shortcuts",
         "m_tpos": "Notification position", "m_tsecs": "Notification time",
         "m_tprev": "Preview notification",
@@ -2150,6 +2161,10 @@ class SpotifyWeb:
         self.auth_error = False
         self.net_down = False   # is a connection outage ongoing (avoids repeated log lines)
         self._again = 0.0       # second refresh time after a track change
+        self.playlists = None   # None: not loaded yet
+        self.playlists_err = False
+        self._pl_next = 0.0     # don't ask again before this time
+        self._asked = {}        # cover url -> last download try
         self.wake = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
 
@@ -2267,6 +2282,60 @@ class SpotifyWeb:
 
     def transfer(self, device_id):
         self._api("/me/player", "PUT", {"device_ids": [device_id], "play": True})
+
+    # -- playlists
+    @property
+    def has_playlists(self):
+        return "playlist-read-private" in (self.cfg.get("scopes") or "")
+
+    def load_playlists(self):
+        """Called every tick while the tab is open: asks Spotify at most every 5 min (30 s after an error)."""
+        if not (self.connected and self.has_playlists) or time.monotonic() < self._pl_next:
+            return
+        self._pl_next = time.monotonic() + 300
+        threading.Thread(target=self._fetch_playlists, daemon=True).start()
+
+    def _fetch_playlists(self):
+        try:
+            items, off = [], 0
+            while True:
+                r = self._api(f"/me/playlists?limit=50&offset={off}")
+                items += [x for x in r.get("items") or [] if x and x.get("uri")]
+                off += 50
+                if not r.get("next"):
+                    break
+            out = []
+            for x in items:
+                imgs = sorted(x.get("images") or [], key=lambda i: i.get("width") or 9999)
+                out.append({"name": x.get("name", ""), "uri": x["uri"],
+                            "sub": (x.get("owner") or {}).get("display_name") or "",
+                            # Spotify renamed "tracks" to "items" in 2026
+                            "n": (x.get("items") or x.get("tracks") or {}).get("total"),
+                            "url": imgs[0]["url"] if imgs else None})
+            if not self.connected:   # disconnected meanwhile
+                return
+            self.playlists, self.playlists_err = out, False
+        except Exception as e:  # noqa: BLE001
+            if not is_transient(e):
+                log("could not load playlists:", repr(e))
+            self.playlists_err = True
+            self._pl_next = time.monotonic() + 30
+        with self.lock:
+            self.version += 1
+
+    def _forget_playlists(self):
+        self.playlists, self.playlists_err, self._pl_next = None, False, 0.0
+
+    def want_thumbs(self, urls):
+        """Download the covers on screen that are missing (one try per 30 s)."""
+        now = time.monotonic()
+        miss = [u for u in urls if u and u not in self.thumbs and now - self._asked.get(u, -99) > 30]
+        if miss:
+            self._asked.update(dict.fromkeys(miss, now))
+            threading.Thread(target=self._load_thumbs, args=(miss,), daemon=True).start()
+
+    def play_context(self, uri):
+        self._api("/me/player/play", "PUT", {"context_uri": uri})
 
     # -- Like (library)
     @property
@@ -2499,6 +2568,7 @@ class SpotifyWeb:
         self.cfg.save()
         self.liked.clear()
         self.liked_t.clear()
+        self._forget_playlists()
         self.access = r["access_token"]
         self.expires = time.time() + r.get("expires_in", 3600)
         self._set(None, None)
@@ -2510,6 +2580,7 @@ class SpotifyWeb:
         self.cfg.pop("scopes", None)
         self.cfg.save()
         self.access = None
+        self._forget_playlists()
         self._set(None, None)
 
 
@@ -2556,6 +2627,8 @@ class App:
         self.cfg.setdefault("duck", True)
         self.cfg.setdefault("osd", True)
         self.cfg.setdefault("duck_apps", ["discord.exe"])
+        self.cfg.setdefault("duck_level", 30)     # Spotify volume while talking, % of the normal one
+        self.cfg.setdefault("lyrics_off", {})     # "title\tartist" -> seconds the lyrics come later
         self.cfg.setdefault("alarm", {"on": False, "time": "08:00"})
         self.level = 0.0          # Spotify's current output level (0..1, relative to the last few seconds)
         self._lvl_lo = self._lvl_hi = None
@@ -2745,6 +2818,35 @@ class App:
         return [{"title": h["title"], "sub": h["artist"], "thumb": self._hist_thumb(h),
                  "right": time_ago(h.get("t", 0)), "q": f'{h["title"]} {h["artist"]}'}
                 for h in items[self.hist_off:self.hist_off + rows]]
+
+    def _scroll_total(self):
+        return len(self._recent_all() if self.cfg["list_tab"] == "recent" else self.web.playlists or [])
+
+    def _list_rows(self, rows):
+        """Playlists visible in the Playlists tab (scrolled like History)."""
+        items = self.web.playlists or []
+        self.hist_off = max(0, min(self.hist_off, len(items) - rows))
+        shown = items[self.hist_off:self.hist_off + rows]
+        self.web.want_thumbs([p["url"] for p in shown])
+        return shown
+
+    def _play_list(self, uri):
+        if not self.web.has_control:   # no permission: open it in the Spotify app
+            open_spotify(uri)
+            return
+
+        def go():
+            try:
+                self.web.play_context(uri)
+                self.web.refresh_now()
+            except urllib.error.HTTPError as e:
+                log("could not play playlist:", e.code)
+                if e.code in (403, 404):  # no Premium or no active device
+                    open_spotify(uri)
+            except Exception as e:  # noqa: BLE001
+                log("could not play playlist:", repr(e))
+
+        threading.Thread(target=go, daemon=True).start()
 
     def _hist_thumb(self, h):
         key = (h["title"], h["artist"], h.get("t"), self.S)
@@ -3183,6 +3285,8 @@ class App:
         self._stat_tick(now, st, playing)
         if st.get("ok") and self.cfg["list_tab"] == "lyrics" and self.cfg["show_queue"]:
             self.lyrics.request(st.get("title"), st.get("artist"), st.get("album"), st.get("end"))
+        if self.cfg["list_tab"] == "lists" and self.cfg["show_queue"] and not self.mini:
+            self.web.load_playlists()
         if st.get("ok") and not self.pending:  # refresh for the tracks in between while skipping
             self.web.notify((st["title"], st["artist"]), playing)
             if st.get("title") and (st.get("art_changed") or self.last is None
@@ -4098,8 +4202,8 @@ class App:
                int(time.time() // 60) if self.cfg["list_tab"] != "queue" else 0,
                self.cfg["accent"], self.cfg["bg"], self.glass_ver,
                self.cfg["stats_period"], self.cfg["stats_list"], self.import_ver,
-               self.hist_off if self.cfg["list_tab"] == "recent" else 0,
-               (self.lyrics.version, self._lyric_index())
+               self.hist_off if self.cfg["list_tab"] in ("recent", "lists") else 0,
+               (self.lyrics.version, self._lyric_index(), self._lyric_off())
                if self.cfg["list_tab"] == "lyrics" and not self.mini else None,
                self._win_pos() if self.cfg["bg"] == "glass" else None)
         full = False
@@ -4315,13 +4419,20 @@ class App:
                 v = self._duck_fade["to"] if self._duck_fade else v
                 if v is not None and v > 0.02:
                     self._duck_fade = None
-                    self._duck = {"orig": v, "low": v * 0.3, "last": now}
-                    self.volume.set(v * 0.3)
+                    low = v * self.cfg["duck_level"] / 100
+                    self._duck = {"orig": v, "low": low, "last": now}
+                    self.volume.set(low)
                     self._vol_mark(v)
             elif self._duck:
                 self._duck["last"] = now
         elif self._duck and now - self._duck["last"] > 1.2:
             self._duck_restore()
+
+    def _duck_choices(self):
+        """Apps offered in the menu: the usual call apps, the chosen ones and whatever has a sound session."""
+        names = {"discord.exe", "ms-teams.exe", "zoom.exe", "slack.exe", *self.cfg["duck_apps"],
+                 *(n for n, _m in self.volume._meters() if n.endswith(".exe"))}
+        return sorted(names - {"spotify.exe", "coverglow.exe"})
 
     def _duck_restore(self):
         d, self._duck = self._duck, None
@@ -4726,7 +4837,13 @@ class App:
             items = [(r["title"], r["sub"], r["thumb"], r["right"]) for r in self._recent_rows(rows)]
             if not items:
                 message = T("recent_empty")
-        elif not connected:
+        elif tab == "lists" and connected and self.web.has_playlists:
+            items = [(p["name"], p["sub"], self._queue_thumb(p["url"]),
+                      T("pl_n", n=p["n"]) if p["n"] is not None else "") for p in self._list_rows(rows)]
+            if not items:
+                message = T("pl_err" if self.web.playlists_err else
+                            "loading" if self.web.playlists is None else "pl_empty")
+        elif not connected or tab == "lists":
             need_connect = True
         elif queue:
             items = [(it["name"], it["sub"], self._queue_thumb(it.get("url")),
@@ -4754,8 +4871,9 @@ class App:
         hy = y0 + Q_HEAD / 2
         x = 12
         for key, lbl in (("queue", T("tab_queue")), ("recent", T("tab_recent")),
-                         ("lyrics", T("tab_lyrics")), ("stats", T("tab_stats"))):
-            w = F["btn"].getlength(lbl) / S + 20
+                         ("lists", T("tab_lists")), ("lyrics", T("tab_lyrics")),
+                         ("stats", T("tab_stats"))):
+            w = F["btn"].getlength(lbl) / S + 14
             hid = "tab_" + key
             if tab == key:
                 rr(img, X(x), X(hy - 16), X(x + w), X(hy + 16), X(16), P["secondary_container"])
@@ -4767,7 +4885,7 @@ class App:
                 col = P["on_surface_variant"]
             d.text((X(x + w / 2), X(hy)), lbl, font=F["btn"], fill=col + (255,), anchor="mm")
             hits.append((hid, x, hy - 16, x + w, hy + 16))
-            x += w + 4
+            x += w + 1
         cx = W - 28
         if hov == "qcollapse":
             rr(img, X(cx - 16), X(hy - 16), X(cx + 16), X(hy + 16), 0, P["on_surface"],
@@ -4786,9 +4904,11 @@ class App:
             self._render_lyrics(img, d, top, body, hits)
             return
         if need_connect:
-            d.text((X(22), X(top + 4)), T("connect_line1"), font=F["body"],
+            l1, l2 = (("pl_need1", "pl_re2" if connected else "connect_line2") if tab == "lists"
+                      else ("connect_line1", "connect_line2"))
+            d.text((X(22), X(top + 4)), T(l1), font=F["body"],
                    fill=P["on_surface_variant"] + (255,))
-            d.text((X(22), X(top + 24)), T("connect_line2"), font=F["body"],
+            d.text((X(22), X(top + 24)), T(l2), font=F["body"],
                    fill=P["on_surface_variant"] + (255,))
             bw = F["btn"].getlength(T("connect_btn")) / S + 40
             bx0, by0, bx1, by1 = W - 22 - bw, top + 6, W - 22, top + 46
@@ -4804,7 +4924,7 @@ class App:
             d.text((X(22), X(top + 22)), fit_text(message or "", F["body"], X(W - 44)),
                    font=F["body"], fill=P["on_surface_variant"] + (255,), anchor="lm")
             return
-        prefix = "h" if tab == "recent" else "q"
+        prefix = {"recent": "h", "lists": "pl"}.get(tab, "q")
         for i, (name, sub, th, right) in enumerate(items):
             ry = top + i * Q_ROW
             hid = f"{prefix}{i}"
@@ -4833,8 +4953,8 @@ class App:
                 d.text((X(W - 24), X(cy)), right, font=F["qsub"],
                        fill=P["on_surface_variant"] + (255,), anchor="rm")
             hits.append((hid, 8, ry, W - 8, ry + Q_ROW))
-        if tab == "recent":  # scroll indicator (if there are more tracks)
-            total = len(self._recent_all())
+        if tab in ("recent", "lists"):  # scroll indicator (if there are more rows)
+            total = self._scroll_total()
             if total > rows:
                 ty0, ty1 = top + 4, top + len(items) * Q_ROW - 4
                 th_ = max(14.0, (ty1 - ty0) * rows / total)
@@ -5016,11 +5136,25 @@ class App:
                P["primary"], alpha=200)
             hits.append((hid, 10, ry - 11, W - 10, ry + 19))
 
+    def _lyric_off(self):
+        return self.cfg["lyrics_off"].get("\t".join(self.lyrics.key or ()), 0)
+
+    def _shift_lyrics(self, step):
+        """step: seconds to move the lyrics later (negative: earlier), 0 resets this song."""
+        if not self.lyrics.key:
+            return
+        off = round(self._lyric_off() + step, 2) if step else 0
+        offs = dict(self.cfg["lyrics_off"])
+        offs.pop("\t".join(self.lyrics.key), None)
+        if off:
+            offs["\t".join(self.lyrics.key)] = max(-30, min(30, off))
+        self._set("lyrics_off", offs)
+
     def _lyric_index(self):
         """Index of the line being sung (-1 if not synced)."""
         if not self.lyrics.synced:
             return -1
-        pos = self._position()[0] + 0.25
+        pos = self._position()[0] + 0.25 - self._lyric_off()
         idx = -1
         for i, (t, _txt) in enumerate(self.lyrics.lines()):
             if t is not None and t <= pos:
@@ -5044,7 +5178,7 @@ class App:
                    fill=P["on_surface_variant"] + (255,), anchor="mm")
             return
         lh = 27
-        n = max(3, int((body - 8) // lh))
+        n = max(3, int((body - 8 - (22 if self.lyrics.synced else 0)) // lh))  # timing row below
         cur = self._lyric_index()
         if self.lyrics.synced:
             first = max(0, min(cur - 1, len(lines) - n)) if cur >= 0 else 0
@@ -5075,6 +5209,18 @@ class App:
         if not self.lyrics.synced:
             d.text((X(W - 22), X(top + body - 10)), T("ly_plain"), font=F["tiny"],
                    fill=P["outline"] + (255,), anchor="rm")
+            return
+        y = top + body - 14
+        off = self._lyric_off()
+        val = f"{off:+g}".replace(".", "," if LANG == "tr" else ".") if off else "0"
+        for hid, cx, hw, text in (("lo-", W - 112, 14, "−"), ("lo0", W - 70, 26, f"{val} {T('sec')}"),
+                                  ("lo+", W - 28, 14, "+")):
+            if self.hover == hid:
+                rr(img, X(cx - hw), X(y - 11), X(cx + hw), X(y + 11), X(11), P["on_surface"], alpha=22)
+            d.text((X(cx), X(y)), text, font=F["qsub" if hid == "lo0" else "btn"],
+                   fill=P["on_surface_variant"] + (255,), anchor="mm")
+            hits.append((hid, cx - hw, y - 12, cx + hw, y + 12))
+        d.text((X(W - 134), X(y)), T("ly_time"), font=F["tiny"], fill=P["outline"] + (255,), anchor="rm")
 
     def _render_heatmap(self, img, d, y0, grid):
         """Weekday × hour heat map (7 rows, 24 columns)."""
@@ -5271,10 +5417,9 @@ class App:
             return
         x, y = self._xy(e)
         h = self._hit(x, y) or ""
-        if self.cfg["list_tab"] == "recent" and not self.mini and (
-                (h[:1] == "h" and h[1:].isdigit()) or y > MAIN_H + GAP + Q_HEAD):
-            # scroll the History list
-            total = len(self._recent_all())
+        if self.cfg["list_tab"] in ("recent", "lists") and not self.mini \
+                and y > MAIN_H + GAP + Q_HEAD:  # scroll the History / Playlists list
+            total = self._scroll_total()
             rows = max(1, min(Q_ROWS, int(self.cfg["queue_rows"])))
             off = max(0, min(total - rows, self.hist_off + (-1 if e.delta > 0 else 1)))
             if off != self.hist_off:
@@ -5322,12 +5467,19 @@ class App:
         elif a == "qcollapse":
             self.cfg["queue_collapsed"] = not self.cfg["queue_collapsed"]
             self.cfg.save()
-        elif a in ("tab_queue", "tab_recent", "tab_stats", "tab_lyrics"):
+        elif a in ("tab_queue", "tab_recent", "tab_lists", "tab_stats", "tab_lyrics"):
+            if self.cfg["list_tab"] != a[4:]:
+                self.hist_off = 0
             self.cfg["list_tab"] = a[4:]
             self.cfg["queue_collapsed"] = False
             self.cfg.save()
         elif a == "connect":
-            ConnectDialog(self)
+            ConnectDialog(self, reauth=self.web.connected)
+        elif a.startswith("pl"):  # playlist row: play it
+            shown = self._list_rows(int(self.cfg["queue_rows"]))
+            i = int(a[2:])
+            if i < len(shown):
+                self._play_list(shown[i]["uri"])
         elif a.startswith("sp_"):
             self._set("stats_period", a[3:])
         elif a == "shist":
@@ -5366,8 +5518,11 @@ class App:
             i = int(a[2:])
             lines = self.lyrics.lines()
             if lines and i < len(lines) and lines[i][0] is not None:
-                self.seek_hold = (lines[i][0], time.monotonic())
-                self.media.command("seek", lines[i][0])
+                target = max(0.0, lines[i][0] + self._lyric_off())
+                self.seek_hold = (target, time.monotonic())
+                self.media.command("seek", target)
+        elif a in ("lo-", "lo0", "lo+"):
+            self._shift_lyrics({"lo-": -0.25, "lo0": 0, "lo+": 0.25}[a])
         elif a.startswith("q"):
             n = int(a[1:]) + 1
             _c, queue, _e, _v = self.web.snapshot()
@@ -5752,7 +5907,11 @@ MI = {"search": "", "mini": "", "lock": "", "share": "",
       "open": "", "look": "", "widget": "",
       "notif": "", "sleep": "", "alarm": "", "device": "",
       "account": "", "lang": "", "close": "", "import": "",
-      "link": "", "keys": "", "image": "", "auto": ""}
+      "duck": "\ue767", "link": "", "keys": "", "image": "", "auto": ""}
+
+
+DUCK_NAMES = {"discord.exe": "Discord", "ms-teams.exe": "Microsoft Teams", "zoom.exe": "Zoom",
+              "slack.exe": "Slack", "msedgewebview2.exe": "Edge WebView", "msedge.exe": "Edge"}
 
 
 class MenuPanel:
@@ -5993,8 +6152,8 @@ class MenuPanel:
                  "value": "", "page": "devices"},
                 {"t": "action", "id": "a_hist", "icon": "\ue81c", "label": T("hs_menu"),
                  "do": self._then_close(lambda: HistoryDialog(app))},
-                {"t": "toggle", "id": "t_duck", "label": T("m_duck"), "on": c["duck"],
-                 "set": lambda v: app._set("duck", v)},
+                {"t": "nav", "id": "p_duck", "icon": MI["duck"], "label": T("mn_duck"),
+                 "value": f'%{c["duck_level"]}' if c["duck"] else T("off"), "page": "duck"},
                 {"t": "header", "label": T("mh_app")},
                 {"t": "nav", "id": "p_notif", "icon": MI["notif"], "label": T("mn_notif"),
                  "value": T("on") if c["notify"] else T("off"), "page": "notif"},
@@ -6012,7 +6171,8 @@ class MenuPanel:
                 {"t": "action", "id": "a_close", "icon": MI["close"], "label": T("m_close"),
                  "value": f"v{APP_VERSION}", "do": self._then_close(app.root.destroy)}]
         title = {"look": T("mn_appearance"),
-                 "widget": T("mn_widget"), "notif": T("mn_notif"), "keys": T("m_hotkeys"), "sleep": T("m_sleep"),
+                 "widget": T("mn_widget"), "notif": T("mn_notif"), "keys": T("m_hotkeys"),
+                 "duck": T("mn_duck"), "sleep": T("m_sleep"),
                  "alarm": T("m_alarm"), "devices": T("m_devices"), "account": T("mn_account"),
                  "lang": T("mn_language"), "share": T("mn_share")}[page]
         out = [{"t": "title", "label": title}]
@@ -6104,6 +6264,19 @@ class MenuPanel:
                  "set": lambda v: app._set("osd", v)},
                 {"t": "header", "label": T("hk_list")},
             ] + [{"t": "info", "label": T(key), "value": keys} for *_x, keys, key in HOTKEYS]
+        elif page == "duck":
+            out += [
+                {"t": "toggle", "id": "t_duck", "label": T("m_duck"), "on": c["duck"],
+                 "set": lambda v: app._set("duck", v)},
+                {"t": "seg", "id": "s_duck", "label": T("m_ducklvl"), "value": c["duck_level"],
+                 "options": [(v, f"%{v}") for v in (10, 20, 30, 50, 70)],
+                 "set": lambda v: app._set("duck_level", v), "disabled": not c["duck"]},
+                {"t": "header", "label": T("mh_duckapps")},
+            ] + [{"t": "toggle", "id": "t_da_" + n, "label": DUCK_NAMES.get(n) or n[:-4].capitalize(),
+                  "on": n in c["duck_apps"], "disabled": not c["duck"],
+                  "set": lambda v, n=n: app._set("duck_apps", [x for x in c["duck_apps"] if x != n]
+                                                 + ([n] if v else []))}
+                 for n in app._duck_choices()] + [{"t": "info", "label": T("duck_hint")}]
         elif page == "sleep":
             cur = app.sleep_choice if app.sleep_end is not None else 0
             out += [{"t": "radio", "id": f"r_sl{v}", "label": T("sleep_off") if v == 0

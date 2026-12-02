@@ -27,7 +27,8 @@
 - **Tabs**
   - **Up next:** click a track to jump to it.
   - **History:** recently played tracks.
-  - **Lyrics:** synced lyrics from [LRCLIB](https://lrclib.net); click a line to seek to it.
+  - **Playlists:** click one to play it.
+  - **Lyrics:** synced lyrics from [LRCLIB](https://lrclib.net); click a line to seek to it, fix the timing per song with − / +.
   - **Stats:** listening time, plays, streaks, top artists and tracks, and an hour-of-day heat map.
 - **Import your Spotify data export** (the zip from *Download your data*) to see stats for your whole history. A yearly **Recap** card summarises each year.
 - **Mini mode:** a compact bar with a scrolling title.
@@ -36,7 +37,7 @@
 - **Track toasts**, which also appear on top of fullscreen games.
 - **Global hotkeys.**
 - **Alarm** and **sleep timer.**
-- **Discord ducking:** lowers Spotify while someone is talking.
+- **Discord ducking:** lowers Spotify while someone is talking; pick the level and other apps (Teams, Zoom, …).
 - **Share card:** copies an image of the current track to the clipboard.
 - **Two UI languages:** English and Turkish, picked from the Windows display language.
 
@@ -70,6 +71,7 @@ To quit, right-click the widget and pick **Close** from the menu.
 - Playback info and controls come from the Windows media API, so **no Spotify account link and no API key are needed** for the basics.
 - Linking your Spotify account (optional) adds:
   - the up-next queue
+  - your playlists
   - like/unlike
   - search
   - track details
