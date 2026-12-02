@@ -93,13 +93,22 @@ def log(*a):
 
 
 def save_json(path, data, **kw):
+    save_text(path, json.dumps(data, **kw))
+
+
+def save_text(path, text):
     """Write to a temp file first, then swap it in: an interrupted write leaves the old file intact."""
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, **kw)
+        f.write(text)
         f.flush()
         os.fsync(f.fileno())  # data on disk before the swap: a power cut can't leave an empty file
     os.replace(tmp, path)
+
+
+def stat_artist(st):
+    """Stats key for a track's artist: the first one, "" if none (like the imported history)."""
+    return (st.get("artist") or "").split(", ")[0].strip()
 
 
 def set_aside(path, e):
@@ -3185,10 +3194,11 @@ class App:
                         and self.history[0].get("artist") == st["artist"]):
                     day = self._stat_day()
                     day["plays"] += 1
-                    artist1 = (st.get("artist") or "").split(", ")[0].strip() or T("unknown")
-                    tkey = f'{st["title"]}\t{artist1}'
-                    cnt = day.setdefault("counts", {})
-                    cnt[tkey] = cnt.get(tkey, 0) + 1
+                    artist1 = stat_artist(st)
+                    if artist1:  # same rule as the imported history: no artist, not listed
+                        cnt = day.setdefault("counts", {})
+                        tkey = f'{st["title"]}\t{artist1}'
+                        cnt[tkey] = cnt.get(tkey, 0) + 1
                 self._add_history(st)
                 key = (st["title"], st["artist"])
                 if not self._seen_first:  # track at launch: no toast
@@ -3521,12 +3531,26 @@ class App:
             set_aside(STATS_PATH, e)
         return {"days": {}}
 
-    def _save_stats(self):
-        try:
-            save_json(STATS_PATH, self.stats, ensure_ascii=False)
-        except Exception as e:  # noqa: BLE001
-            log("could not save stats:", repr(e))
+    def _save_stats(self, wait=True):
+        """wait=False (the periodic save): the text is made here, the disk write + fsync (slow
+        once the file is big) runs in the background. Each save waits for the one before, so
+        the newest data is written last."""
         self._stat_saved = time.monotonic()
+
+        def write(text):
+            try:
+                save_text(STATS_PATH, text)
+            except Exception as e:  # noqa: BLE001
+                log("could not save stats:", repr(e))
+        text = json.dumps(self.stats, ensure_ascii=False)
+        th, self._stat_th = getattr(self, "_stat_th", None), None
+        if th:
+            th.join()
+        if wait:
+            write(text)
+        else:
+            self._stat_th = threading.Thread(target=write, args=(text,), daemon=True)
+            self._stat_th.start()
 
     def _stat_day(self):
         return self.stats["days"].setdefault(date.today().isoformat(),
@@ -3544,14 +3568,15 @@ class App:
         hr = str(time.localtime().tm_hour)
         hs = d.setdefault("hours", {})
         hs[hr] = hs.get(hr, 0.0) + delta
-        artist =(st.get("artist") or "").split(", ")[0].strip() or T("unknown")
-        d["artists"][artist] = d["artists"].get(artist, 0.0) + delta
-        if st.get("title"):
+        artist = stat_artist(st)
+        if artist:  # no artist: counts for time only (as in the imported history)
+            d["artists"][artist] = d["artists"].get(artist, 0.0) + delta
+        if artist and st.get("title"):
             tkey = f'{st["title"]}\t{artist}'
             tr = d.setdefault("tracks", {})
             tr[tkey] = tr.get(tkey, 0.0) + delta
-        if now - self._stat_saved > 120:  # big file on the UI thread: not too often
-            self._save_stats()
+        if now - self._stat_saved > 120:
+            self._save_stats(wait=False)
 
     def _index_imported(self):
         """One-off facts from the imported history: first listen day per artist."""

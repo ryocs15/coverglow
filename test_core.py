@@ -270,6 +270,25 @@ def test_duck_never_ratchets_the_volume_down():
     assert abs(vol.v - 0.1) < 1e-6 and "vol_restore" not in cfg, vol.v
 
 
+def test_stats_save_keeps_newest_and_skips_missing_artist():
+    old = s.STATS_PATH
+    s.STATS_PATH = os.path.join(tempfile.mkdtemp(), "stats.json")
+    try:
+        app = SimpleNamespace(stats={"days": {}}, _stat_t=0.0, _stat_saved=0.0)
+        app._stat_day = lambda: s.App._stat_day(app)
+        app._save_stats = lambda wait=True: s.App._save_stats(app, wait)
+        s.App._stat_tick(app, 1.0, {"ok": True, "title": "Ad", "artist": ""}, True)
+        s.App._stat_tick(app, 2.0, {"ok": True, "title": "Song", "artist": "A, B"}, True)
+        day = app._stat_day()
+        assert day["sec"] == 2.0 and day["artists"] == {"A": 1.0} and day["tracks"] == {"Song\tA": 1.0}, day
+        s.App._save_stats(app, False)
+        app.stats["last"] = True
+        s.App._save_stats(app)
+        assert json.load(open(s.STATS_PATH, encoding="utf-8")) == app.stats
+    finally:
+        s.STATS_PATH = old
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
