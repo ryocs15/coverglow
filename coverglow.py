@@ -869,6 +869,19 @@ def window_class(hwnd):
     return cls.value
 
 
+class CURSORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                ("hCursor", wintypes.HANDLE), ("pt", wintypes.POINT)]
+
+
+def visible_cursor():
+    """(x, y) of the mouse pointer, None while it is hidden (e.g. by a shooter)."""
+    ci = CURSORINFO(cbSize=ctypes.sizeof(CURSORINFO))
+    if not user32.GetCursorInfo(ctypes.byref(ci)) or not ci.flags & 1:  # CURSOR_SHOWING
+        return None
+    return ci.pt.x, ci.pt.y
+
+
 def own_window_at_cursor():
     """Root window under the mouse if it belongs to this app (widget, menu, toast), else None."""
     pt, pid = wintypes.POINT(), wintypes.DWORD()
@@ -1929,15 +1942,17 @@ class MediaWorker:
             "updated": tl.last_updated_time,
         }
         track = (new["title"], new["artist"], new["album"])
-        if track != self._last_track:
+        changed, self._last_track = track != self._last_track, track
+        # no cover yet: ask again on every poll, Spotify can deliver it after the title (slow network)
+        if changed or not self.state.get("art"):
             try:
                 new["art"] = await self._read_thumb(props.thumbnail)
             except Exception:
                 new["art"] = None
-            new["art_changed"] = True
-            self._last_track = track
         with self.lock:
-            if not new.get("art_changed"):
+            if "art" in new:
+                new["art_changed"] = bool(changed or new["art"] or self.state.get("art_changed"))
+            else:
                 new["art"] = self.state.get("art")
                 new["art_changed"] = self.state.get("art_changed", False)
             self.state = new
@@ -2780,8 +2795,9 @@ class App:
             return []
 
     def _add_history(self, st):
-        if self.history and self.history[0].get("title") == st["title"] \
-                and self.history[0].get("artist") == st["artist"]:
+        same = self.history and self.history[0].get("title") == st["title"] \
+            and self.history[0].get("artist") == st["artist"]
+        if same and (self.history[0].get("art") or self.art_src is None):
             return
         thumb = None
         if self.art_src is not None:
@@ -2792,9 +2808,12 @@ class App:
                 thumb = base64.b64encode(buf.getvalue()).decode()
             except Exception:  # noqa: BLE001
                 thumb = None
-        self.history.insert(0, {"title": st["title"], "artist": st["artist"],
-                                "album": st.get("album", ""), "t": time.time(),
-                                "art": thumb})
+        if same:  # the cover came after the title
+            self.history[0]["art"] = thumb
+        else:
+            self.history.insert(0, {"title": st["title"], "artist": st["artist"],
+                                    "album": st.get("album", ""), "t": time.time(),
+                                    "art": thumb})
         del self.history[self.HISTORY_MAX:]
         try:
             save_json(self.HISTORY_PATH, self.history, ensure_ascii=False)
@@ -3319,6 +3338,8 @@ class App:
                         log(f"bildirim: tam_ekran={fs is not None} gosterildi={bool(show)} {why}")
                     if show:
                         self.toast.show(st, fs)
+                else:
+                    self.toast.refresh(st)  # the cover came after the title
         # after the track change handling: an error in these (e.g. pycaw while the audio device
         # changes) would otherwise lose the toast and the history entry of the new track
         self._audio_tick(now, st, playing)
@@ -5753,13 +5774,31 @@ class Toast:
 
     def show(self, st, fs=None):
         """fs: monitor of the fullscreen app (if any the toast appears on it, top right,
-        and passes clicks through to the game)."""
+        and passes clicks through to the game, see _pass_clicks)."""
         try:
             secs = min(60.0, max(1.0, float(self.app.cfg.get("toast_secs", 3.5))))
         except (TypeError, ValueError):
             secs = self.HOLD_MS / 1000
         self._present(self._render(st), self.TW, self.TH, fs, round(1000 * secs))
         self._track = True
+
+    def refresh(self, st):
+        if self._track and self._target > 0:
+            self.surface.full(self._render(st))
+
+    def _pass_clicks(self):
+        """Over a fullscreen app clicks go through to it, except on the next button while the
+        mouse pointer is visible (games that hide it keep every click). True: pointer on the button."""
+        if not self.fs:
+            return False
+        S, (x, y), pt = self.app.S, self._pos, visible_cursor()
+        over = bool(self._track and pt and x + (self.TW - 56) * S <= pt[0] < x + self.TW * S
+                    and y <= pt[1] < y + self.TH * S)
+        ex = user32.GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE)
+        new = ex & ~WS_EX_TRANSPARENT if over else ex | WS_EX_TRANSPARENT
+        if new != ex:
+            user32.SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, new)
+        return over
 
     def _clicked(self, e=None):
         """Track toast: the next button skips (toast stays briefly), elsewhere opens Spotify
@@ -5849,6 +5888,7 @@ class Toast:
 
     def _step(self):
         self._job = None
+        self._pass_clicks()
         cur, target = self.surface.alpha, self._target
         ms = self.app.frame_ms()
         nxt = cur + (target - cur) * ease(0.3 if target > cur else 0.2, ms)
@@ -5873,7 +5913,7 @@ class Toast:
 
     def _hold(self):
         self._job = None
-        if not self.fs and own_window_at_cursor() == self.hwnd:  # hovered: stay, and a moment after
+        if self._pass_clicks() or not self.fs and own_window_at_cursor() == self.hwnd:  # hovered: stay, and a moment after
             self._hold_until = max(self._hold_until, time.monotonic() + 1.2)
         if time.monotonic() >= self._hold_until:
             self.hide()

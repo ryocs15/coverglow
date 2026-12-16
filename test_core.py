@@ -319,6 +319,63 @@ def test_playlists_load_all_pages():
     assert web.playlists_err and len(web.playlists) == 2   # an error keeps the old list
 
 
+def test_late_cover_is_picked_up():
+    import asyncio
+    now = SimpleNamespace(title="Song", artist="A", album_title="", thumbnail=None)
+
+    async def props():
+        return now
+    sess = SimpleNamespace(
+        try_get_media_properties_async=props,
+        get_playback_info=lambda: SimpleNamespace(auto_repeat_mode=0, is_shuffle_active=False,
+                                                  playback_status=s.PlaybackStatus.PLAYING),
+        get_timeline_properties=lambda: SimpleNamespace(position=0, end_time=0, last_updated_time=None))
+    reads = []
+
+    async def read(thumb):
+        reads.append(thumb)
+        return thumb
+    w = SimpleNamespace(manager=1, lock=threading.Lock(), state={"ok": False}, _last_track=None,
+                        _pick_session=lambda: sess, _read_thumb=read)
+    poll = lambda: (asyncio.run(s.MediaWorker._poll_once(w)), s.MediaWorker.snapshot(w))[1]
+    assert poll()["art_changed"]                       # new track, no cover yet
+    assert not poll()["art_changed"]
+    now.thumbnail = b"jpg"
+    st = poll()
+    assert st["art"] == b"jpg" and st["art_changed"]   # it came late
+    n = len(reads)
+    st = poll()
+    assert st["art"] == b"jpg" and not st["art_changed"] and len(reads) == n
+
+
+def test_late_cover_fills_the_history_row():
+    from PIL import Image
+    app = SimpleNamespace(history=[], art_src=None, HISTORY_MAX=50,
+                          HISTORY_PATH=os.path.join(tempfile.mkdtemp(), "h.json"))
+    st = {"title": "Song", "artist": "A"}
+    s.App._add_history(app, st)
+    assert app.history[0]["art"] is None
+    app.art_src = Image.new("RGB", (10, 10))
+    s.App._add_history(app, st)
+    assert len(app.history) == 1 and app.history[0]["art"]
+
+
+def test_toast_over_a_game_only_takes_clicks_on_next():
+    style = [s.WS_EX_TRANSPARENT]
+    old = s.user32, s.visible_cursor
+    s.user32 = SimpleNamespace(GetWindowLongPtrW=lambda h, i: style[0],
+                               SetWindowLongPtrW=lambda h, i, v: style.__setitem__(0, v))
+    try:
+        t = SimpleNamespace(fs=True, _track=True, _pos=(100, 100), hwnd=1, TW=340, TH=88,
+                            app=SimpleNamespace(S=1.0))
+        for pt, through in (((420, 140), False), ((200, 140), True), ((420, 300), True), (None, True)):
+            s.visible_cursor = lambda: pt
+            assert s.Toast._pass_clicks(t) is not through
+            assert bool(style[0] & s.WS_EX_TRANSPARENT) is through, pt
+    finally:
+        s.user32, s.visible_cursor = old
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
