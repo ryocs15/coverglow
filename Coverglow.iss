@@ -67,14 +67,10 @@ begin
   Result := '';
 end;
 
-function InitializeUninstall: Boolean;
-begin
-  KillApp;
-  Result := True;
-end;
-
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
+  if CurUninstallStep = usUninstall then   // after the user confirmed, before files are removed
+    KillApp;
   // the app writes its own startup entry; remove it so Windows doesn't try to launch a deleted exe
   if CurUninstallStep = usPostUninstall then
   begin

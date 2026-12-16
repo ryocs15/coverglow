@@ -96,8 +96,28 @@ def save_json(path, data, **kw):
     save_text(path, json.dumps(data, **kw))
 
 
+LOCK_WAIT = 3.0       # s to wait for a data file that another program (antivirus, backup) holds
+_unread = set()       # files that exist but couldn't be read: never overwritten in this run
+
+
+def read_json(path):
+    end = time.monotonic() + LOCK_WAIT
+    while True:
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            _unread.discard(path)
+            return data
+        except PermissionError:
+            if time.monotonic() >= end:
+                raise
+            time.sleep(0.1)
+
+
 def save_text(path, text):
     """Write to a temp file first, then swap it in: an interrupted write leaves the old file intact."""
+    if path in _unread:
+        raise OSError(f"{os.path.basename(path)} could not be read at the start: not overwriting it")
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(text)
@@ -112,12 +132,16 @@ def stat_artist(st):
 
 
 def set_aside(path, e):
-    """An unreadable data file is renamed to .bad, not overwritten by the fresh defaults."""
-    log("could not read", os.path.basename(path), "- kept as .bad:", repr(e))
-    try:
-        os.replace(path, path + ".bad")
-    except OSError as e2:
-        log("could not set it aside:", repr(e2))
+    """A broken data file is renamed to .bad, not overwritten by the fresh defaults. One that only
+    couldn't be opened (locked) is fine: it stays, and this run doesn't write to it."""
+    log("could not read", os.path.basename(path), repr(e))
+    if not isinstance(e, OSError):
+        try:
+            os.replace(path, path + ".bad")
+            return
+        except OSError as e2:
+            log("could not set it aside:", repr(e2))
+    _unread.add(path)
 
 
 # ------------------------------------------------------------------ layout
@@ -178,8 +202,10 @@ def pick_update(release):
         url = a.get("browser_download_url") or ""
         if a.get("name") == "CoverglowSetup.exe" and url.startswith(UPDATE_PREFIX):
             digest = a.get("digest") or ""
+            if not digest.startswith("sha256:"):   # nothing to check the download against
+                return None
             return {"tag": tag, "url": url, "size": int(a.get("size") or 0),
-                    "sha256": digest[7:].lower() if digest.startswith("sha256:") else None}
+                    "sha256": digest[7:].lower()}
     return None
 
 
@@ -217,7 +243,7 @@ def download_update(upd, folder):
             h.update(chunk)
             n += len(chunk)
             f.write(chunk)
-    if (upd["size"] and n != upd["size"]) or (upd["sha256"] and h.hexdigest() != upd["sha256"]):
+    if (upd["size"] and n != upd["size"]) or h.hexdigest() != upd["sha256"]:
         os.remove(path + ".part")
         raise ValueError(f"download check failed: {n} bytes")
     os.replace(path + ".part", path)
@@ -238,7 +264,7 @@ STRINGS = {
         "connect_btn": "Bağla", "loading": "Yükleniyor…", "queue_empty": "Sırada şarkı yok",
         "recent_empty": "Henüz çalınan şarkı yok",
         "tab_stats": "İstatistik", "st_today": "Bugün", "st_week": "Bu hafta",
-        "st_songs": "Şarkı · bugün", "st_top": "EN ÇOK DİNLENENLER · 7 GÜN",
+        "st_songs": "Şarkı · bugün",
         "st_empty": "Dinledikçe burada görünecek", "dur_min": "{m} dk", "dur_hm": "{h} sa {m} dk",
         "days": "Pt Sa Ça Pe Cu Ct Pz", "dur_h": "{h} sa",
         "months": "Oca Şub Mar Nis May Haz Tem Ağu Eyl Eki Kas Ara",
@@ -247,7 +273,7 @@ STRINGS = {
         "st_top_a": "EN ÇOK DİNLENEN SANATÇILAR", "st_top_t": "EN ÇOK DİNLENEN ŞARKILAR",
         "sl_artists": "Sanatçı", "sl_tracks": "Şarkı",
         "m_import": "Spotify verisini içe aktar…",
-        "imp_title": "Spotify verisi", "imp_busy": "İçe aktarılıyor…",
+        "imp_title": "Spotify verisi",
         "imp_ok": "{n} dinleme içe aktarıldı ({h} saat, {a} – {b}).",
         "imp_none": "Dosyada dinleme geçmişi bulunamadı.",
         "imp_fail": "İçe aktarılamadı: {e}",
@@ -256,11 +282,11 @@ STRINGS = {
         # v8
         "tab_lyrics": "Sözler", "ly_loading": "Sözler aranıyor…", "ly_none": "Sözler bulunamadı",
         "ly_instr": "♪ Enstrümantal", "ly_plain": "Senkronize değil", "ly_err": "Sözler alınamadı",
-        "sl_hours": "Saat", "st_hours": "DİNLEME SAATLERİ", "st_streak": "Rekor: {n} gün",
+        "st_hours": "DİNLEME SAATLERİ", "st_streak": "Rekor: {n} gün",
         "st_days": "{n} gün", "st_streak_v": "{n} gün seri", "since": "{d}'den beri",
         "months_full": "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık",
         "lastyear": "Geçen yıl bugün", "wrap_btn": "★ Özet", "ly_short": "Geçen yıl bugün",
-        "ly_toast": "Geçen yıl bugün: {t} · {a}", "m_memory": "Günlük \"geçen yıl bugün\" hatırlatması",
+        "m_memory": "Günlük \"geçen yıl bugün\" hatırlatması",
         "wr_title": "{y} Özeti", "wr_total": "toplam dinleme", "wr_plays": "çalma",
         "wr_artists": "EN ÇOK DİNLENEN SANATÇILAR", "wr_tracks": "EN ÇOK DİNLENEN ŞARKILAR",
         "wr_month": "En yoğun ay", "wr_day": "En sevdiğin gün", "wr_hour": "En sevdiğin saat",
@@ -277,7 +303,7 @@ STRINGS = {
         "m_tpos": "Bildirim yeri", "m_tsecs": "Bildirim süresi", "m_tprev": "Bildirimi önizle",
         "sec": "sn",
         "osd_play": "Çalıyor", "osd_pause": "Duraklatıldı", "osd_vol": "Ses",
-        "m_search": "Şarkı ara…  (Ctrl+Alt+S)", "hk_search": "Şarkı ara",
+        "hk_search": "Şarkı ara",
         "hk_like": "Beğen / beğeniyi kaldır", "osd_liked": "Beğenildi",
         "osd_unliked": "Beğeni kaldırıldı", "like_wait": "Şarkı henüz tanınmadı, birazdan tekrar dene",
         "hs_title": "Dinleme geçmişinde ara", "hs_hint": "Şarkı ya da sanatçı adı yaz",
@@ -292,8 +318,9 @@ STRINGS = {
         "s_need": "Bu özellik için Spotify hesabını bağla.",
         "s_premium": "Spotify bunun için Premium istiyor; şarkı Spotify'da açıldı.",
         "m_devices": "Cihaza aktar", "dev_none": "Açık cihaz yok", "dev_err": "Cihazlar alınamadı",
-        "m_share": "Şarkıyı paylaş", "sh_link": "Bağlantıyı kopyala", "sh_card": "Paylaşım kartını kopyala",
+        "sh_link": "Bağlantıyı kopyala", "sh_card": "Paylaşım kartını kopyala",
         "sh_link_ok": "Bağlantı panoya kopyalandı", "sh_card_ok": "Kart panoya kopyalandı ve kaydedildi",
+        "sh_card_file": "Kopyalanamadı; Resimler'e kaydedildi", "sh_card_fail": "Kart kopyalanamadı",
         "m_alarm": "Alarm", "al_on": "Alarm açık", "al_set": "Saati ayarla…  ({t})",
         "al_title": "Alarm", "al_text": "Bu saatte Spotify açılır ve ses yavaşça açılarak çalmaya başlar.\n"
                                          "(Bilgisayar açık ve widget çalışıyor olmalı.)",
@@ -332,25 +359,24 @@ STRINGS = {
         "auth_denied": "Hata: izin alınamadı / zaman aşımı",
         "auth_token": "Hata: token alınamadı ({e})",
         # menü
-        "m_layer": "Katman", "m_desktop": "Masaüstünde (pencerelerin altında)",
-        "m_top": "Her zaman üstte", "m_lock": "Konumu kilitle", "m_theme": "Tema",
+        "m_layer": "Katman",
+        "m_lock": "Konumu kilitle", "m_theme": "Tema",
         "th_system": "Sistem", "th_dark": "Koyu", "th_light": "Açık",
         "m_opacity": "Opaklık", "m_size": "Boyut",
         "mh_custom": "Kişiselleştir", "mh_play": "Çalma", "mh_app": "Uygulama",
         "size_s": "Küçük", "size_m": "Orta", "size_n": "Normal", "size_l": "Büyük",
         "size_hint": "İnce ayar: widget üstünde Ctrl + tekerlek",
-        "m_rows": "Listedeki şarkı sayısı", "rows_n": "{n} şarkı",
         "m_mini": "Mini mod (boş yere çift tıkla)",
         "m_sleep": "Uyku zamanlayıcısı", "sleep_off": "Kapalı", "sleep_n": "{n} dakika",
         "m_hotkeys": "Klavye kısayolları", "hk_enable": "Kısayolları etkinleştir",
         "hk_play": "Oynat / duraklat", "hk_next": "Sonraki şarkı", "hk_prev": "Önceki şarkı",
         "hk_volup": "Sesi aç", "hk_voldown": "Sesi kıs",
-        "m_fade": "Fare uzaktayken soluklaştır", "m_idle": "Fare uzaktayken opaklık",
+        "m_fade": "Fare uzaktayken soluklaştır",
         "m_wave": "Dalgalı ilerleme çubuğu",
         "m_showlist": "Sıradaki / son çalınanlar kartını göster",
         "m_notify": "Şarkı değişince bildirim göster",
         "m_connect": "Spotify hesabını bağla…", "m_disconnect": "Spotify bağlantısını kaldır",
-        "m_open": "Spotify'ı aç", "m_startup": "Windows açılışında başlat", "m_close": "Kapat", "upd_new": "Güncelle: {v}",
+        "m_startup": "Windows açılışında başlat", "m_close": "Kapat", "upd_new": "Güncelle: {v}",
         "upd_dl": "Güncelleme indiriliyor…", "upd_inst": "Güncelleme kuruluyor…",
         "upd_fail": "Güncelleme indirilemedi", "upd_src": "Kaynak koddan çalışıyor: git pull ile güncelle",
         # bağlantı penceresi
@@ -380,7 +406,7 @@ STRINGS = {
         "connect_btn": "Connect", "loading": "Loading…", "queue_empty": "Queue is empty",
         "recent_empty": "Nothing played yet",
         "tab_stats": "Stats", "st_today": "Today", "st_week": "This week",
-        "st_songs": "Songs · today", "st_top": "TOP ARTISTS · 7 DAYS",
+        "st_songs": "Songs · today",
         "st_empty": "Your listening will show up here", "dur_min": "{m} min",
         "dur_hm": "{h}h {m}m", "days": "Mo Tu We Th Fr Sa Su", "dur_h": "{h}h",
         "months": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",
@@ -389,7 +415,7 @@ STRINGS = {
         "st_top_a": "TOP ARTISTS", "st_top_t": "TOP SONGS",
         "sl_artists": "Artists", "sl_tracks": "Songs",
         "m_import": "Import Spotify data…",
-        "imp_title": "Spotify data", "imp_busy": "Importing…",
+        "imp_title": "Spotify data",
         "imp_ok": "Imported {n} plays ({h} hours, {a} – {b}).",
         "imp_none": "No listening history found in the file.",
         "imp_fail": "Import failed: {e}",
@@ -397,12 +423,12 @@ STRINGS = {
                      "\"Download your data\", or the StreamingHistory .json files inside it."),
         "tab_lyrics": "Lyrics", "ly_loading": "Looking for lyrics…", "ly_none": "No lyrics found",
         "ly_instr": "♪ Instrumental", "ly_plain": "Not synced", "ly_err": "Couldn't load lyrics",
-        "sl_hours": "Hours", "st_hours": "LISTENING HOURS", "st_streak": "Best: {n} days",
+        "st_hours": "LISTENING HOURS", "st_streak": "Best: {n} days",
         "st_days": "{n} days", "st_streak_v": "{n}-day streak", "since": "since {d}",
         "months_full": ("January February March April May June July August September October "
                         "November December"),
         "lastyear": "On this day last year", "wrap_btn": "★ Recap", "ly_short": "Last year",
-        "ly_toast": "A year ago today: {t} · {a}", "m_memory": "Daily \"a year ago today\" reminder",
+        "m_memory": "Daily \"a year ago today\" reminder",
         "wr_title": "{y} Recap", "wr_total": "total listening", "wr_plays": "plays",
         "wr_artists": "TOP ARTISTS", "wr_tracks": "TOP SONGS",
         "wr_month": "Busiest month", "wr_day": "Favorite day", "wr_hour": "Favorite hour",
@@ -420,7 +446,7 @@ STRINGS = {
         "m_tprev": "Preview notification",
         "sec": "s",
         "osd_play": "Playing", "osd_pause": "Paused", "osd_vol": "Volume",
-        "m_search": "Search songs…  (Ctrl+Alt+S)", "hk_search": "Search songs",
+        "hk_search": "Search songs",
         "hk_like": "Like / unlike", "osd_liked": "Liked", "osd_unliked": "Removed from Liked",
         "like_wait": "Song not recognized yet, try again in a moment",
         "hs_title": "Search listening history", "hs_hint": "Type a song or artist name",
@@ -436,8 +462,9 @@ STRINGS = {
         "s_premium": "Spotify requires Premium for this; opened the song in Spotify.",
         "m_devices": "Transfer to device", "dev_none": "No active devices",
         "dev_err": "Couldn't load devices",
-        "m_share": "Share song", "sh_link": "Copy link", "sh_card": "Copy share card",
+        "sh_link": "Copy link", "sh_card": "Copy share card",
         "sh_link_ok": "Link copied to clipboard", "sh_card_ok": "Card copied to clipboard and saved",
+        "sh_card_file": "Could not copy; saved to Pictures", "sh_card_fail": "Could not copy the card",
         "m_alarm": "Alarm", "al_on": "Alarm on", "al_set": "Set time…  ({t})",
         "al_title": "Alarm", "al_text": "At this time Spotify opens and starts playing, fading the volume in.\n"
                                          "(The PC must be on and the widget running.)",
@@ -474,25 +501,24 @@ STRINGS = {
         "auth_port": "Error: port 8888 is in use.",
         "auth_denied": "Error: permission denied / timed out",
         "auth_token": "Error: could not get token ({e})",
-        "m_layer": "Layer", "m_desktop": "On desktop (below windows)",
-        "m_top": "Always on top", "m_lock": "Lock position", "m_theme": "Theme",
+        "m_layer": "Layer",
+        "m_lock": "Lock position", "m_theme": "Theme",
         "th_system": "System", "th_dark": "Dark", "th_light": "Light",
         "m_opacity": "Opacity", "m_size": "Size",
         "mh_custom": "Personalize", "mh_play": "Playback", "mh_app": "App",
         "size_s": "Small", "size_m": "Medium", "size_n": "Normal", "size_l": "Large",
         "size_hint": "Fine-tune: Ctrl + mouse wheel on the widget",
-        "m_rows": "Songs in list", "rows_n": "{n} songs",
         "m_mini": "Mini mode (double-click empty area)",
         "m_sleep": "Sleep timer", "sleep_off": "Off", "sleep_n": "{n} minutes",
         "m_hotkeys": "Keyboard shortcuts", "hk_enable": "Enable shortcuts",
         "hk_play": "Play / pause", "hk_next": "Next track", "hk_prev": "Previous track",
         "hk_volup": "Volume up", "hk_voldown": "Volume down",
-        "m_fade": "Fade when mouse is away", "m_idle": "Opacity when mouse is away",
+        "m_fade": "Fade when mouse is away",
         "m_wave": "Wavy progress bar",
         "m_showlist": "Show Up next / Recent card",
         "m_notify": "Notify on song change",
         "m_connect": "Connect Spotify account…", "m_disconnect": "Disconnect Spotify",
-        "m_open": "Open Spotify", "m_startup": "Start with Windows", "m_close": "Close", "upd_new": "Update to {v}",
+        "m_startup": "Start with Windows", "m_close": "Close", "upd_new": "Update to {v}",
         "upd_dl": "Downloading the update…", "upd_inst": "Installing the update…",
         "upd_fail": "Could not download the update", "upd_src": "Running from source: update with git pull",
         "dlg_title": "Connect Spotify Account", "dlg_head": "Connect your Spotify account",
@@ -526,10 +552,15 @@ def default_lang():
         return "en"
 
 
+def fmt_int(n):
+    """1234567 -> '1,234,567' (English) / '1.234.567' (Turkish)."""
+    return f"{n:,}" if LANG == "en" else f"{n:,}".replace(",", ".")
+
+
 def fmt_dur(sec):
     m = int(sec // 60)
     if m >= 6000:  # over 100 hours: hours only
-        return T("dur_h", h=f"{m // 60:,}".replace(",", "."))
+        return T("dur_h", h=fmt_int(m // 60))
     return T("dur_min", m=m) if m < 60 else T("dur_hm", h=m // 60, m=m % 60)
 
 
@@ -557,6 +588,17 @@ def import_spotify_history(paths):
                     yield from json.load(f)
 
     artists, a_idx, tracks, t_idx, days = [], {}, [], {}, {}
+
+    def track_no(title, artist):
+        """(artist index, track index), added on first use."""
+        ai = a_idx.setdefault(artist, len(artists))
+        if ai == len(artists):
+            artists.append(artist)
+        ti = t_idx.setdefault((title, ai), len(tracks))
+        if ti == len(tracks):
+            tracks.append([title, ai])
+        return ai, ti
+
     n, total, first, last, seen = 0, 0.0, None, None, set()
     for r in records():
         if not isinstance(r, dict):
@@ -583,15 +625,7 @@ def import_spotify_history(paths):
         local = when.astimezone()
         day = local.date().isoformat()
         sec = ms / 1000.0
-        ai = a_idx.get(artist)
-        if ai is None:
-            ai = a_idx[artist] = len(artists)
-            artists.append(artist)
-        tk_ = (title, ai)
-        ti = t_idx.get(tk_)
-        if ti is None:
-            ti = t_idx[tk_] = len(tracks)
-            tracks.append([title, ai])
+        ai, ti = track_no(title, artist)
         d = days.setdefault(day, {"s": 0.0, "p": 0, "a": {}, "t": {}, "h": {}, "c": {}})
         d["s"] += sec
         hr = str(local.hour)
@@ -613,17 +647,36 @@ def import_spotify_history(paths):
         d["t"] = {str(k): round(v, 1) for k, v in d["t"].items()}
         d["h"] = {k: round(v, 1) for k, v in d["h"].items()}
         d["c"] = {str(k): v for k, v in d["c"].items()}
-    data = {"version": 3, "first": first, "last": last, "artists": artists, "tracks": tracks,
-            "days": days}
+    _merge_earlier_import(days, track_no)
+    data = {"version": 3, "first": min(days), "last": max(days), "artists": artists,
+            "tracks": tracks, "days": days}
     save_json(STATS_IMPORT_PATH, data, ensure_ascii=False, separators=(",", ":"))
     return {"n": n, "hours": round(total / 3600), "first": first, "last": last}
+
+
+def _merge_earlier_import(days, track_no):
+    """Keep the days of an earlier import that the new files don't have, or have less of (the
+    one-year export after the full one must not delete the older years)."""
+    try:
+        old = read_json(STATS_IMPORT_PATH)
+        ids = [track_no(t, old["artists"][a]) for t, a in old["tracks"]]
+        a_new = {str(a): str(ai) for (_t, a), (ai, _ti) in zip(old["tracks"], ids)}
+        t_new = {str(i): str(ti) for i, (_ai, ti) in enumerate(ids)}
+        for day, d in old["days"].items():
+            if day not in days or d["s"] > days[day]["s"]:
+                days[day] = dict(d, a={a_new[k]: v for k, v in d["a"].items()},
+                                 t={t_new[k]: v for k, v in d["t"].items()},
+                                 c={t_new[k]: v for k, v in d.get("c", {}).items()})
+    except FileNotFoundError:
+        pass
+    except (ValueError, LookupError, TypeError) as e:   # broken; a locked file stops the import
+        set_aside(STATS_IMPORT_PATH, e)
 
 
 def load_imported_history():
     """stats_import.json → {day: {"sec", "plays", "artists": {name: s}, "tracks": {name\\tartist: s}}}"""
     try:
-        with open(STATS_IMPORT_PATH, "r", encoding="utf-8") as f:
-            data = json.load(f)
+        data = read_json(STATS_IMPORT_PATH)
         artists, tracks = data["artists"], data["tracks"]
         tnames = [f"{t}\t{artists[a]}" for t, a in tracks]
         out = {}
@@ -636,7 +689,7 @@ def load_imported_history():
     except FileNotFoundError:
         return {}
     except Exception as e:  # noqa: BLE001
-        log("could not read imported history:", repr(e))
+        set_aside(STATS_IMPORT_PATH, e)
         return {}
 
 
@@ -676,8 +729,7 @@ class Config(dict):
         super().__init__()
         self.lock = threading.Lock()
         try:
-            with open(CONFIG_PATH, "r", encoding="utf-8") as f:
-                self.update(json.load(f))
+            self.update(read_json(CONFIG_PATH))
         except FileNotFoundError:
             pass  # first run
         except Exception as e:  # noqa: BLE001
@@ -768,6 +820,9 @@ gdi32.CreateDIBSection.argtypes = [wintypes.HDC, ctypes.c_void_p, wintypes.UINT,
 gdi32.CreateDIBSection.restype = ctypes.c_void_p
 gdi32.SelectObject.argtypes = [wintypes.HDC, ctypes.c_void_p]
 gdi32.SelectObject.restype = ctypes.c_void_p
+gdi32.DeleteDC.argtypes = [wintypes.HDC]
+gdi32.DeleteObject.argtypes = [ctypes.c_void_p]
+user32.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
 
 
 def set_dpi_awareness():
@@ -800,6 +855,12 @@ class LayeredSurface:
                                            ctypes.byref(self.bits), None, 0)
         gdi32.SelectObject(self.mem_dc, self.hbmp)
         self._warned = False
+
+    def close(self):
+        """Give the drawing memory back (windows that come and go, e.g. the menu)."""
+        gdi32.DeleteDC(self.mem_dc)
+        gdi32.DeleteObject(self.hbmp)
+        user32.ReleaseDC(None, self.screen_dc)
 
     @staticmethod
     def to_bgra(img):
@@ -857,6 +918,8 @@ user32.WindowFromPoint.argtypes = [wintypes.POINT]
 user32.WindowFromPoint.restype = wintypes.HWND
 user32.MonitorFromWindow.restype = ctypes.c_void_p
 user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
+user32.MonitorFromRect.restype = ctypes.c_void_p
+user32.MonitorFromRect.argtypes = [ctypes.POINTER(wintypes.RECT), wintypes.DWORD]
 user32.GetMonitorInfoW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MONITORINFO)]
 _SHELL_CLASSES = {"Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd"}
 
@@ -898,6 +961,19 @@ def monitor_info(hwnd):
     mi.cbSize = ctypes.sizeof(MONITORINFO)
     user32.GetMonitorInfoW(user32.MonitorFromWindow(hwnd, 2), ctypes.byref(mi))  # NEAREST
     return mi
+
+
+def keep_visible(x, y, w, h, m):
+    """Saved window position (any monitor); moved into the nearest monitor if less than m px of
+    the w x h window would show, e.g. its monitor was unplugged."""
+    r = wintypes.RECT(x + m, y + m, x + w - m, y + h - m)
+    if user32.MonitorFromRect(ctypes.byref(r), 0):
+        return x, y
+    mi = MONITORINFO()
+    mi.cbSize = ctypes.sizeof(MONITORINFO)
+    user32.GetMonitorInfoW(user32.MonitorFromRect(ctypes.byref(r), 2), ctypes.byref(mi))  # NEAREST
+    a = mi.rcWork
+    return max(a.left, min(x, a.right - w)), max(a.top, min(y, a.bottom - h))
 
 
 def fullscreen_info(own=()):
@@ -1283,7 +1359,6 @@ SHADCN_ZINC = {
              "accent-foreground": (0.985, 0, 0), "ring": (0.552, 0.016, 285.938),
              "strong": (0.37, 0.013, 285.805)},   # chart-4: track / empty bar tone
 }
-SHADCN_RADIUS = 10  # --radius: 0.625rem
 # shadcn/ui v4 colour themes (same themes.ts): name: (light primary, light primary-foreground,
 # dark primary, dark primary-foreground), OKLCH. "From cover" picks the one nearest to the cover.
 SHADCN_THEMES = {
@@ -2179,6 +2254,9 @@ class SpotifyWeb:
         self.playlists = None   # None: not loaded yet
         self.playlists_err = False
         self._pl_next = 0.0     # don't ask again before this time
+        self._blocked = 0.0     # Spotify said 429: no requests before this time
+        self._auth_lock = threading.Lock()
+        self._auth_try = 0      # number of the newest login; older ones stop
         self._asked = {}        # cover url -> last download try
         self.wake = threading.Event()
         threading.Thread(target=self._run, daemon=True).start()
@@ -2248,6 +2326,8 @@ class SpotifyWeb:
             self.cfg.save()
 
     def _api(self, path, method="GET", body=None):
+        if time.monotonic() < self._blocked:
+            raise urllib.error.HTTPError(path, 429, "waiting for Spotify's rate limit", {}, io.BytesIO())
         self._ensure_token()
         headers = {"Authorization": "Bearer " + self.access}
         data = None
@@ -2259,7 +2339,14 @@ class SpotifyWeb:
         req = urllib.request.Request("https://api.spotify.com/v1" + path, method=method,
                                      headers=headers, data=data)
         # don't send POST (add to queue) twice: retry only if the connection never opened
-        raw = http_read(req, timeout=15, idempotent=method != "POST")
+        try:
+            raw = http_read(req, timeout=15, idempotent=method != "POST")
+        except urllib.error.HTTPError as e:
+            if e.code == 429:
+                wait = e.headers.get("Retry-After") or ""
+                self._blocked = time.monotonic() + (int(wait) if wait.isdigit() else 10)
+                log("Spotify rate limit, waiting", wait or 10, "s")
+            raise
         try:
             return json.loads(raw.decode()) if raw else {}
         except ValueError:
@@ -2305,7 +2392,7 @@ class SpotifyWeb:
 
     def load_playlists(self):
         """Called every tick while the tab is open: asks Spotify at most every 5 min (30 s after an error)."""
-        if not (self.connected and self.has_playlists) or time.monotonic() < self._pl_next:
+        if not (self.connected and self.has_playlists) or time.monotonic() < max(self._pl_next, self._blocked):
             return
         self._pl_next = time.monotonic() + 300
         threading.Thread(target=self._fetch_playlists, daemon=True).start()
@@ -2379,8 +2466,6 @@ class SpotifyWeb:
             except Exception:  # noqa: BLE001
                 pass
             log("could not read like state:", e.code, body)
-            if e.code == 403:  # no permission: reconnect needed
-                self.cfg["scopes"] = ""
         except Exception as e:  # noqa: BLE001
             if not is_transient(e):  # connection drops are reported once by the main loop
                 log("could not read like state:", repr(e))
@@ -2434,9 +2519,7 @@ class SpotifyWeb:
                 return
             if e.code == 403:
                 self._set([], ("err_denied", {}))
-            elif e.code == 429:
-                time.sleep(int(e.headers.get("Retry-After", "10")))
-            else:
+            elif self.error != ("err_http", {"code": e.code}):
                 self._set(self.queue, ("err_http", {"code": e.code}))
             return
         cp = data.get("currently_playing") or {}
@@ -2522,10 +2605,17 @@ class SpotifyWeb:
 
     # -- OAuth PKCE
     def start_auth(self, client_id):
-        threading.Thread(target=self._auth, args=(client_id.strip(),), daemon=True).start()
-
-    def _auth(self, client_id):
         self.auth_status, self.auth_error = T("auth_wait"), False
+        self._auth_try += 1   # a login still waiting for the browser gives way to this one
+        threading.Thread(target=self._auth, args=(client_id.strip(), self._auth_try),
+                         daemon=True).start()
+
+    def _auth(self, client_id, n):
+        with self._auth_lock:   # one at a time: they share the port
+            if n == self._auth_try:
+                self._login(client_id, n)
+
+    def _login(self, client_id, n):
         verifier = base64.urlsafe_b64encode(os.urandom(48)).rstrip(b"=").decode()
         challenge = base64.urlsafe_b64encode(
             hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -2564,9 +2654,11 @@ class SpotifyWeb:
         webbrowser.open("https://accounts.spotify.com/authorize?" + urllib.parse.urlencode(params))
         deadline = time.time() + 300
         # only the redirect carrying our state ends the wait: a stray /callback from a web page can't cancel it
-        while result.get("state") != state and time.time() < deadline:
+        while result.get("state") != state and time.time() < deadline and n == self._auth_try:
             server.handle_request()
         server.server_close()
+        if n != self._auth_try:
+            return
         if not result.get("code") or result.get("state") != state:
             self.auth_status, self.auth_error = T("auth_denied"), True
             return
@@ -2587,6 +2679,7 @@ class SpotifyWeb:
         self.access = r["access_token"]
         self.expires = time.time() + r.get("expires_in", 3600)
         self._set(None, None)
+        self._blocked = 0.0
         self.auth_status = "ok"
         self.wake.set()
 
@@ -2666,6 +2759,10 @@ class App:
         global LANG
         LANG = self.cfg.setdefault("lang", default_lang())
         self.history = self._load_history()
+        self._heard = None  # (track, seconds heard in a row); a restart doesn't count the same play again
+        if self.history:
+            h = self.history[0]
+            self._heard = (f'{h["title"]}\t{stat_artist(h)}', 30.0)
         self.hist_off = 0   # History list scroll offset
         self._hist_thumbs = {}
         self._toast_key = None       # last track a toast was shown for
@@ -2760,12 +2857,9 @@ class App:
         self.surface = LayeredSurface(self.hwnd, self.WMAX, self.HMAX)
         self.surface.alpha = self._target_alpha()
         self._render_all()
-        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
-        x = self.cfg.get("x", sw - self.WP - round(32 * S))
+        x = self.cfg.get("x", self.root.winfo_screenwidth() - self.WP - round(32 * S))
         y = self.cfg.get("y", round(48 * S))
-        # bring it back if off screen
-        x = max(0, min(int(x), sw - round(120 * S)))
-        y = max(0, min(int(y), sh - round(120 * S)))
+        x, y = keep_visible(int(x), int(y), self.WP, round(MINI_H * S), round(30 * S))
         move_window(self.hwnd, x, y)
         self._apply_mode()
 
@@ -2788,10 +2882,12 @@ class App:
 
     def _load_history(self):
         try:
-            with open(self.HISTORY_PATH, "r", encoding="utf-8") as f:
-                h = json.load(f)
+            h = read_json(self.HISTORY_PATH)
             return [x for x in h if isinstance(x, dict) and x.get("title")][:self.HISTORY_MAX]
-        except Exception:
+        except FileNotFoundError:
+            return []
+        except Exception as e:  # noqa: BLE001
+            set_aside(self.HISTORY_PATH, e)
             return []
 
     def _add_history(self, st):
@@ -2825,9 +2921,6 @@ class App:
         v = self._view()
         cur = (v.get("title"), v.get("artist"))
         return [h for h in self.history if (h["title"], h["artist"]) != cur]
-
-    def _recent_items(self, rows):
-        return self._recent_all()[:rows]
 
     def _recent_rows(self, rows):
         """Rows visible in the History tab (scrolled with the mouse wheel).
@@ -2894,7 +2987,7 @@ class App:
         self.S = S = self.dpi * sc
         set_style(self.cfg.get("ui", "material"), S)
         self._hist_thumbs = {}
-        self.WP, self.HP = round(W * S), round(TOTAL_H * S)
+        self.WP = round(W * S)
         if self.mini:  # strip holding the thin progress line
             self.sy0 = round((MINI_BAR_Y - 4) * S)
             self.sh = round((MINI_BAR_Y + 4) * S) - self.sy0
@@ -3079,6 +3172,8 @@ class App:
         self.vol_val = self.volume.set(round((v + delta) * 100) / 100)
         self.vol_until = time.monotonic() + 1.5
         # the user set it on purpose: don't let the Discord duck restore undo it
+        if self._duck or self._duck_fade:
+            self._vol_mark(None)
         self._duck_fade = None
         self._duck and self._duck.update(orig=None)
 
@@ -3094,6 +3189,23 @@ class App:
             self.volume.set(self.sleep_fade)
             self._vol_mark(None)
         self.sleep_fade = None
+
+    def _sleep_tick(self, now, playing):
+        """Sleep timer: the volume fades out in the last 20 seconds."""
+        if self.sleep_end is None:
+            return
+        rem = self.sleep_end - now
+        if rem <= 0:
+            self._finish_sleep()
+        elif rem <= 20 and playing:
+            cur = self.volume.get()
+            if cur is None:
+                return
+            if self.sleep_fade is None:
+                # ducked for Discord right now: the volume to go back to is the one before that
+                self.sleep_fade = self.cfg.get("vol_restore") or cur
+                self._vol_mark(self.sleep_fade)
+            self.volume.set(min(cur, self.sleep_fade * rem / 20))
 
     def _finish_sleep(self):
         fade = self.sleep_fade
@@ -3313,15 +3425,6 @@ class App:
                                     or now - self._last_saved > 10):
                 self._save_last(st, bool(st.get("art_changed")))
             if st.get("art_changed") and st.get("title"):
-                if not (self.history and self.history[0].get("title") == st["title"]
-                        and self.history[0].get("artist") == st["artist"]):
-                    day = self._stat_day()
-                    day["plays"] += 1
-                    artist1 = stat_artist(st)
-                    if artist1:  # same rule as the imported history: no artist, not listed
-                        cnt = day.setdefault("counts", {})
-                        tkey = f'{st["title"]}\t{artist1}'
-                        cnt[tkey] = cnt.get(tkey, 0) + 1
                 self._add_history(st)
                 key = (st["title"], st["artist"])
                 if not self._seen_first:  # track at launch: no toast
@@ -3363,17 +3466,7 @@ class App:
                 self._action(act)
             self._hotkey_osd(act)
 
-        # sleep timer (volume fades out in the last 20 seconds)
-        if self.sleep_end is not None:
-            rem = self.sleep_end - now
-            if rem <= 0:
-                self._finish_sleep()
-            elif rem <= 20 and playing:
-                if self.sleep_fade is None:
-                    self.sleep_fade = self.volume.get()
-                    self._vol_mark(self.sleep_fade)
-                if self.sleep_fade is not None:
-                    self.volume.set(self.sleep_fade * rem / 20)
+        self._sleep_tick(now, playing)
 
         # safety net: if the <Leave> event is missed (e.g. another window came over the widget
         # under a still cursor), notice it from the window under the cursor
@@ -3645,8 +3738,7 @@ class App:
     # ---------------- listening stats
     def _load_stats(self):
         try:
-            with open(STATS_PATH, "r", encoding="utf-8") as f:
-                s = json.load(f)
+            s = read_json(STATS_PATH)
             if not isinstance(s.get("days"), dict):
                 raise ValueError("no days")
             return s
@@ -3696,10 +3788,19 @@ class App:
         artist = stat_artist(st)
         if artist:  # no artist: counts for time only (as in the imported history)
             d["artists"][artist] = d["artists"].get(artist, 0.0) + delta
-        if artist and st.get("title"):
+        if st.get("title"):
             tkey = f'{st["title"]}\t{artist}'
-            tr = d.setdefault("tracks", {})
-            tr[tkey] = tr.get(tkey, 0.0) + delta
+            if artist:
+                tr = d.setdefault("tracks", {})
+                tr[tkey] = tr.get(tkey, 0.0) + delta
+            key, sec = self._heard or (None, 0.0)
+            before = sec if key == tkey else 0.0
+            self._heard = (tkey, before + delta)
+            if before < 30 <= before + delta:  # a play is 30 s, as in the imported history
+                d["plays"] += 1
+                if artist:
+                    cnt = d.setdefault("counts", {})
+                    cnt[tkey] = cnt.get(tkey, 0) + 1
         if now - self._stat_saved > 120:
             self._save_stats(wait=False)
 
@@ -3884,8 +3985,8 @@ class App:
                anchor="lm")
         hours_txt = fmt_dur(yd["total"])
         d.text((X(x0), X(84)), hours_txt, font=f["big"], fill=on, anchor="lm")
-        d.text((X(x0), X(122)), f'{T("wr_total")}  ·  '
-               f'{yd["plays"]:,}'.replace(",", ".") + f' {T("wr_plays")}', font=f["sub"],
+        d.text((X(x0), X(122)), f'{T("wr_total")}  ·  {fmt_int(yd["plays"])} {T("wr_plays")}',
+               font=f["sub"],
                fill=var, anchor="lm")
 
         def section(y, title, rows, fmt_name):
@@ -3989,33 +4090,17 @@ class App:
         d.text((X(Wd / 2), X(Hd - 26)), "♫  " + T("playing"), font=fc,
                fill=readable(P["primary"], P["surface"], P["on_surface"]) + (255,), anchor="mm")
         out = img.convert("RGB")
-        copy_image_to_clipboard(out)
+        copied, saved = copy_image_to_clipboard(out), False
         try:
             pics = os.path.join(os.path.expanduser("~"), "Pictures", "Coverglow")
             os.makedirs(pics, exist_ok=True)
             safe = "".join(c for c in st["title"] if c not in '<>:"/\\|?*')[:60].strip() or "song"
             out.save(os.path.join(pics, f"{safe}.png"))
+            saved = True
         except Exception as e:  # noqa: BLE001
             log("could not save card:", repr(e))
-        self.toast.show_message("", T("sh_card_ok"))  # image icon
-
-    def _fill_devices(self, menu):
-        """Fetch devices when the Transfer to device submenu opens."""
-        menu.delete(0, "end")
-        if not self.web.connected:
-            menu.add_command(label=T("s_need"), command=lambda: ConnectDialog(self))
-            return
-        try:
-            devs = self.web.devices()
-        except Exception as e:  # noqa: BLE001
-            log("devices:", repr(e))
-            menu.add_command(label=T("dev_err"), state="disabled")
-            return
-        if not devs:
-            menu.add_command(label=T("dev_none"), state="disabled")
-        for dv in devs:
-            menu.add_command(label=("● " if dv["active"] else "   ") + f'{dv["name"]}  ({dv["type"]})',
-                             command=lambda i=dv["id"]: self._transfer(i))
+        self.toast.show_message("", T("sh_card_ok" if copied and saved else "wr_copied" if copied
+                                             else "sh_card_file" if saved else "sh_card_fail"))  # image icon
 
     def _transfer(self, device_id):
         if not self.web.has_control:
@@ -4142,7 +4227,7 @@ class App:
         else:
             ndays = max(1, (end - start).days + 1)
             tiles = [(fmt_dur(total), T("st_total")),
-                     (f"{int(plays):,}".replace(",", "."), T("st_plays")),
+                     (fmt_int(int(plays)), T("st_plays")),
                      (fmt_dur(total / ndays), T("st_avg"))]
             if period == "all":  # all time: listening streak instead of daily average
                 cur_s, best_s = self._streaks()
@@ -4202,8 +4287,8 @@ class App:
             self.cfg["queue_collapsed"] = False
             self.cfg.save()
             self.base_key = None
-            messagebox.showinfo(T("imp_title"), T("imp_ok", n=f"{r['n']:,}".replace(",", "."),
-                                                  h=f"{r['hours']:,}".replace(",", "."),
+            messagebox.showinfo(T("imp_title"), T("imp_ok", n=fmt_int(r['n']),
+                                                  h=fmt_int(r['hours']),
                                                   a=r["first"], b=r["last"]), parent=self.root)
 
         wait()
@@ -5815,7 +5900,6 @@ class Toast:
         if fn:
             fn()
 
-
     def show_message(self, icon, text, fs=None, value=None, hold=1400, on_click=None, sub=None):
         """Short on-screen indicator (hotkeys, alarm, copied): icon + text
         (+ a volume bar if value is given)."""
@@ -5969,11 +6053,6 @@ class MenuPanel:
             cls._inst.close()
         cls._inst = MenuPanel(app, x, y)
 
-    @classmethod
-    def close_open(cls):
-        if cls._inst is not None:
-            cls._inst.close()
-
     def __init__(self, app, x, y):
         self.app = app
         self.S = S = app.dpi
@@ -6072,6 +6151,7 @@ class MenuPanel:
             self.top.destroy()
         except tk.TclError:
             pass
+        self.surface.close()
 
     def _on_focus_out(self, _e):
         # close if focus really moved to another window
@@ -6866,7 +6946,6 @@ class _Dialog:
         self.fg = _hx(P["on_surface"])
         self.dim = _hx(P["on_surface_variant"])
         self.acc = _hx(P["primary"])
-        self.on_acc = _hx(P["on_primary"])
         self.field = _hx(P["surface_highest"] if not shad else P["surface_high"])
         self.line = _hx(P.get("border", P["outline"]) if shad else P["surface_highest"])
         load_private_fonts()
@@ -7346,7 +7425,7 @@ class SongDialog(_Dialog):
             return
         best = max(e["years"].items(), key=lambda kv: kv[1])[0] if e["years"] else "–"
         self.mine.config(text=T("hs_detail", name="", dur=fmt_dur(e["sec"]),
-                                plays=f'{e["plays"]:,}'.replace(",", "."), days=e["days"],
+                                plays=fmt_int(e["plays"]), days=e["days"],
                                 first=e["first"], last=e["last"], year=best).strip())
 
     def _load_track(self):
@@ -7544,7 +7623,7 @@ class HistoryDialog(_Dialog):
                 title, _s, artist = key.partition("\t")
                 label = f"{title}  ·  {artist}"
             iid = self.tree.insert("", "end", text=label, tags=(kind,), values=(
-                fmt_dur(e["sec"]), f'{e["plays"]:,}'.replace(",", "."), e["days"],
+                fmt_dur(e["sec"]), fmt_int(e["plays"]), e["days"],
                 e["first"], e["last"]))
             self._rows[iid] = (kind, key, e)
         kids = self.tree.get_children()
@@ -7559,7 +7638,7 @@ class HistoryDialog(_Dialog):
         name = key if kind == "artist" else key.replace("\t", " · ")
         best = max(e["years"].items(), key=lambda kv: kv[1])[0] if e["years"] else "–"
         self.detail.config(text=T("hs_detail", name=name, dur=fmt_dur(e["sec"]),
-                                  plays=f'{e["plays"]:,}'.replace(",", "."), days=e["days"],
+                                  plays=fmt_int(e["plays"]), days=e["days"],
                                   first=e["first"], last=e["last"], year=best))
         # small bar chart by year
         c = self.chart

@@ -274,7 +274,7 @@ def test_stats_save_keeps_newest_and_skips_missing_artist():
     old = s.STATS_PATH
     s.STATS_PATH = os.path.join(tempfile.mkdtemp(), "stats.json")
     try:
-        app = SimpleNamespace(stats={"days": {}}, _stat_t=0.0, _stat_saved=0.0)
+        app = SimpleNamespace(stats={"days": {}}, _stat_t=0.0, _stat_saved=0.0, _heard=None)
         app._stat_day = lambda: s.App._stat_day(app)
         app._save_stats = lambda wait=True: s.App._save_stats(app, wait)
         s.App._stat_tick(app, 1.0, {"ok": True, "title": "Ad", "artist": ""}, True)
@@ -374,6 +374,254 @@ def test_toast_over_a_game_only_takes_clicks_on_next():
             assert bool(style[0] & s.WS_EX_TRANSPARENT) is through, pt
     finally:
         s.user32, s.visible_cursor = old
+
+
+def _cfg(**kw):
+    return type("C", (dict,), {"save": lambda self: None})(**kw)
+
+
+def test_sleep_timer_while_ducked_restores_the_real_volume():
+    vol = SimpleNamespace(v=0.24)   # Discord ducking took it from 0.8 to 0.24
+    vol.get, vol.set = (lambda: vol.v), (lambda x: setattr(vol, "v", x))
+    later = []
+    app = SimpleNamespace(cfg=_cfg(vol_restore=0.8), volume=vol, sleep_end=100.0, sleep_fade=None,
+                          sleep_choice=15, st={}, base_key=None,
+                          root=SimpleNamespace(after=lambda ms, fn: later.append(fn)))
+    app._vol_mark = lambda v: s.App._vol_mark(app, v)
+    app._finish_sleep = lambda: s.App._finish_sleep(app)
+    s.App._sleep_tick(app, 81.0, True)
+    assert vol.v <= 0.24, "the fade-out must not get louder first"
+    s.App._sleep_tick(app, 99.0, True)
+    assert vol.v < 0.1
+    s.App._sleep_tick(app, 100.0, True)
+    later[0]()
+    assert vol.v == 0.8 and "vol_restore" not in app.cfg, vol.v
+
+
+def test_volume_key_during_a_duck_restore_forgets_the_old_volume():
+    vol = SimpleNamespace(v=0.4)
+    vol.get, vol.set = (lambda: vol.v), (lambda x: (setattr(vol, "v", x), x)[1])
+    app = SimpleNamespace(cfg=_cfg(vol_restore=0.8), volume=vol, _duck=None,
+                          _duck_fade={"from": 0.24, "to": 0.8, "t0": 0})
+    app._vol_mark = lambda v: s.App._vol_mark(app, v)
+    s.App._change_volume(app, -0.1)
+    assert "vol_restore" not in app.cfg   # else the next start / sleep timer brings 0.8 back
+
+
+def _locked(path, times):
+    """open() that fails with 'file in use' the first `times` times for path."""
+    left = [times]
+
+    def fake(p, *a, **k):
+        if str(p) == path and left[0] > 0:
+            left[0] -= 1
+            raise PermissionError(13, "locked")
+        return open(p, *a, **k)
+    return fake
+
+
+def test_a_locked_stats_file_is_retried_and_never_overwritten():
+    old = s.STATS_PATH
+    s.STATS_PATH = os.path.join(tempfile.mkdtemp(), "stats.json")
+    data = {"days": {"2025-01-01": {"sec": 99}}}
+    json.dump(data, open(s.STATS_PATH, "w"))
+    try:
+        s.open = _locked(s.STATS_PATH, 2)       # locked for a moment
+        assert s.App._load_stats(SimpleNamespace()) == data
+        s.LOCK_WAIT = 0.1
+        s.open = _locked(s.STATS_PATH, 10 ** 9)  # locked the whole time
+        app = SimpleNamespace(stats=s.App._load_stats(SimpleNamespace()))
+        del s.open
+        s.App._save_stats(app)
+        assert json.load(open(s.STATS_PATH)) == data
+        assert os.listdir(os.path.dirname(s.STATS_PATH)) == ["stats.json"]
+    finally:
+        vars(s).pop("open", None)
+        s.STATS_PATH = old
+
+
+def test_second_import_keeps_the_days_of_the_first():
+    d = tempfile.mkdtemp()
+    s.STATS_IMPORT_PATH = os.path.join(d, "stats_import.json")
+
+    def rec(ts, title, artist, ms=200000):
+        return {"ts": ts, "ms_played": ms, "master_metadata_track_name": title,
+                "master_metadata_album_artist_name": artist}
+    p1, p2 = os.path.join(d, "a.json"), os.path.join(d, "b.json")
+    json.dump([rec("2015-06-01T12:00:00Z", "Old", "Ancient"), rec("2025-06-01T12:00:00Z", "Both", "B"),
+               rec("2025-06-01T12:30:00Z", "Both", "B")], open(p1, "w"))
+    json.dump([rec("2025-06-01T12:00:00Z", "Both", "B"), rec("2025-06-02T12:00:00Z", "New", "N")],
+              open(p2, "w"))
+    s.import_spotify_history([p1])
+    first = s.load_imported_history()
+    s.import_spotify_history([p2])
+    both = s.load_imported_history()
+    assert sorted(both) == ["2015-06-01", "2025-06-01", "2025-06-02"], sorted(both)
+    assert both["2015-06-01"] == first["2015-06-01"]
+    assert both["2025-06-01"]["sec"] == 400.0      # the fuller version of a shared day
+    assert both["2025-06-02"]["tracks"] == {"New\tN": 200.0}
+
+
+def test_saved_position_on_a_second_monitor_is_kept():
+    mons = {1: (0, 0, 1920, 1080), 2: (1920, 0, 3840, 1080), 3: (-1280, 0, 0, 1024)}
+
+    def from_rect(r, flag):
+        r = r._obj
+        for k, (a, b, c, d) in mons.items():
+            if r.left < c and r.right > a and r.top < d and r.bottom > b:
+                return k
+        return 1 if flag else None
+
+    def info(h, mi):
+        for rc in (mi._obj.rcMonitor, mi._obj.rcWork):
+            rc.left, rc.top, rc.right, rc.bottom = mons[h]
+        return 1
+    old = s.user32
+    s.user32 = SimpleNamespace(MonitorFromRect=from_rect, GetMonitorInfoW=info)
+    try:
+        for pos in ((100, 100), (2500, 200), (-1000, 50)):
+            assert s.keep_visible(*pos, 380, 80, 30) == pos
+        del mons[2]                              # monitor unplugged
+        x, y = s.keep_visible(2500, 200, 380, 80, 30)
+        assert 0 <= x <= 1920 - 380 and y == 200, (x, y)
+    finally:
+        s.user32 = old
+
+
+def test_closing_the_menu_frees_its_drawing_memory():
+    import ctypes
+    k32, u32 = ctypes.windll.kernel32, ctypes.windll.user32
+    k32.GetCurrentProcess.restype = ctypes.c_void_p
+    count = lambda: u32.GetGuiResources(ctypes.c_void_p(k32.GetCurrentProcess()), 0)
+    before = count()
+    for _ in range(20):
+        m = SimpleNamespace(_closing=False, top=SimpleNamespace(destroy=lambda: None),
+                            surface=s.LayeredSurface(None, 50, 50))
+        s.MenuPanel.close(m)
+    assert count() - before < 5, f"{count() - before} GDI objects left"
+
+
+def _http_error(code, **headers):
+    import io
+    return urllib.error.HTTPError("u", code, "x", {k.replace("_", "-"): v for k, v in headers.items()},
+                                  io.BytesIO(b""))
+
+
+def _raise(e):
+    raise e
+
+
+def test_one_refused_like_check_keeps_the_permissions():
+    web = s.SpotifyWeb({"scopes": s.SCOPES})
+    web._library = lambda tid, m: _raise(_http_error(403))
+    web._check_liked("t")
+    assert web.has_library and web.has_playlists and web.has_control
+
+
+def test_rate_limit_stops_all_requests_without_sleeping():
+    web = s.SpotifyWeb({"scopes": s.SCOPES})
+    web._ensure_token, web.access = (lambda: None), "a"
+    sent = []
+    old = s.http_read, s.time.sleep
+    s.http_read = lambda req, **k: (sent.append(req.full_url), _raise(_http_error(429, Retry_After="3600")))
+    slept, me = [], threading.get_ident()
+    s.time.sleep = lambda x: slept.append(x) if threading.get_ident() == me else old[1](x)
+    try:
+        web._fetch()
+        assert web.snapshot()[2] == ("err_http", {"code": 429})
+        version = web.version
+        web._fetch()
+        web._fetch_playlists()
+        assert len(sent) == 1 and not slept, (sent, slept)
+        assert web.version <= version + 1        # no redraw on every poll while blocked
+        web.cfg.update(client_id="c", refresh_token="r")
+        web._pl_next = 0.0
+        web._fetch_playlists = lambda: sent.append("playlists")
+        web.load_playlists()
+        old[1](0.1)
+        assert len(sent) == 1
+    finally:
+        s.http_read, s.time.sleep = old
+
+
+def test_a_play_counts_after_30_seconds_like_the_import():
+    app = SimpleNamespace(stats={"days": {}}, _stat_t=0.0, _stat_saved=1e9, _heard=None)
+    app._stat_day = lambda: s.App._stat_day(app)
+    now = [0.0]
+
+    def listen(title, sec):
+        for _ in range(sec):
+            now[0] += 1
+            s.App._stat_tick(app, now[0], {"ok": True, "title": title, "artist": "A"}, True)
+    listen("Skipped", 10)
+    assert app._stat_day()["plays"] == 0
+    listen("Heard", 100)
+    listen("Skipped", 29)
+    day = app._stat_day()
+    assert day["plays"] == 1 and day["counts"] == {"Heard\tA": 1}, day
+
+
+def test_update_without_a_digest_is_not_offered():
+    a = {"name": "CoverglowSetup.exe", "size": 3,
+         "browser_download_url": s.UPDATE_PREFIX + "v99.0.0/CoverglowSetup.exe"}
+    assert s.pick_update({"tag_name": "v99.0.0", "assets": [a]}) is None
+
+
+def test_second_connect_click_replaces_the_first_login():
+    open_now, most, urls = [0], [0], []
+
+    class Server:
+        def __init__(self, addr, handler):
+            open_now[0] += 1
+            most[0] = max(most[0], open_now[0])
+
+        def handle_request(self):
+            time.sleep(0.01)
+
+        def server_close(self):
+            open_now[0] -= 1
+    web = s.SpotifyWeb(_cfg())
+    old = s.HTTPServer, s.webbrowser.open
+    s.HTTPServer, s.webbrowser.open = Server, urls.append
+    try:
+        web.start_auth("first-client")
+        time.sleep(0.1)
+        web.start_auth("second-client")
+        time.sleep(0.2)
+        assert most[0] == 1 and open_now[0] == 1, (most, open_now)
+        assert len(urls) == 2 and "second-client" in urls[1]
+        assert web.auth_status == s.T("auth_wait") and not web.auth_error
+    finally:
+        web._auth_try = -1        # ends the waiting login
+        time.sleep(0.1)
+        s.HTTPServer, s.webbrowser.open = old
+
+
+def test_thousands_separator_follows_the_language():
+    old = s.LANG
+    try:
+        s.LANG = "en"
+        assert s.fmt_dur(6170 * 3600) == "6,170h"
+        s.LANG = "tr"
+        assert s.fmt_dur(6170 * 3600) == "6.170 sa"
+    finally:
+        s.LANG = old
+
+
+def test_share_card_says_copied_only_if_it_was():
+    said = []
+    app = SimpleNamespace(_view=lambda: {"title": "Song", "artist": "A"}, art_src=None,
+                          pal=s.build_scheme(s.DEFAULT_SEED, False),
+                          toast=SimpleNamespace(show_message=lambda icon, text: said.append(text)))
+    old = s.copy_image_to_clipboard, os.environ["USERPROFILE"]
+    os.environ["USERPROFILE"] = tempfile.mkdtemp()   # the card is also saved to Pictures
+    try:
+        for ok in (True, False):
+            s.copy_image_to_clipboard = lambda img: ok
+            s.App._share_card(app)
+    finally:
+        s.copy_image_to_clipboard, os.environ["USERPROFILE"] = old
+    assert said[0] == s.T("sh_card_ok") and said[1] != said[0], said
 
 
 if __name__ == "__main__":
