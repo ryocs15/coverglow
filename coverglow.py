@@ -180,7 +180,7 @@ REDIRECT_URI = "http://127.0.0.1:8888/callback"
 SCOPES = ("user-read-playback-state user-read-currently-playing "
           "user-library-read user-library-modify user-modify-playback-state "
           "playlist-read-private playlist-read-collaborative")
-APP_VERSION = "1.3.1"  # keep in sync with AppVersion in Coverglow.iss (test_core checks it)
+APP_VERSION = "1.3.2"  # keep in sync with AppVersion in Coverglow.iss (test_core checks it)
 UA = f"Coverglow/{APP_VERSION} (+https://github.com/ryocs15/coverglow)"
 
 
