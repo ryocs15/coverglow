@@ -273,7 +273,10 @@ STRINGS = {
         "st_top_a": "EN ÇOK DİNLENEN SANATÇILAR", "st_top_t": "EN ÇOK DİNLENEN ŞARKILAR",
         "sl_artists": "Sanatçı", "sl_tracks": "Şarkı",
         "m_import": "Spotify verisini içe aktar…",
-        "imp_title": "Spotify verisi",
+        "imp_title": "Spotify verisi", "m_impdel": "İçe aktarılan veriyi sil…",
+        "imp_del_q": "İçe aktarılan tüm dinleme geçmişi silinsin mi? Coverglow'un kendi tuttuğu "
+                     "istatistikler kalır. Dosyayı yeniden içe aktarabilirsin.",
+        "cfg_unread": "Ayarlar okunamadı", "cfg_unread2": "Değişiklikler kaydedilmeyecek",
         "imp_ok": "{n} dinleme içe aktarıldı ({h} saat, {a} – {b}).",
         "imp_none": "Dosyada dinleme geçmişi bulunamadı.",
         "imp_fail": "İçe aktarılamadı: {e}",
@@ -415,7 +418,10 @@ STRINGS = {
         "st_top_a": "TOP ARTISTS", "st_top_t": "TOP SONGS",
         "sl_artists": "Artists", "sl_tracks": "Songs",
         "m_import": "Import Spotify data…",
-        "imp_title": "Spotify data",
+        "imp_title": "Spotify data", "m_impdel": "Delete imported data…",
+        "imp_del_q": "Delete all imported listening history? The stats Coverglow recorded itself "
+                     "stay. You can import the file again.",
+        "cfg_unread": "Settings couldn't be read", "cfg_unread2": "Changes won't be saved",
         "imp_ok": "Imported {n} plays ({h} hours, {a} – {b}).",
         "imp_none": "No listening history found in the file.",
         "imp_fail": "Import failed: {e}",
@@ -2721,10 +2727,7 @@ class App:
         self.cfg.setdefault("ui", "material")   # design language: material / shadcn / neu
         self.cfg.setdefault("memory", True)     # daily "on this day last year" reminder
         self.cfg.setdefault("startup", True)    # launch at Windows startup (on by default)
-        if FROZEN and self.cfg["startup"]:
-            # exe only: refresh the entry on every launch (writes the new path if the exe moved).
-            # Dev / test copies must not touch the user's startup entry.
-            self._set_startup(True)
+        self._refresh_startup()
         self._start_t = time.monotonic()
         self.update_tag = None    # newer release tag, shown in the menu
         self.update = None        # its installer (pick_update)
@@ -2859,7 +2862,7 @@ class App:
         self._render_all()
         x = self.cfg.get("x", self.root.winfo_screenwidth() - self.WP - round(32 * S))
         y = self.cfg.get("y", round(48 * S))
-        x, y = keep_visible(int(x), int(y), self.WP, round(MINI_H * S), round(30 * S))
+        x, y = keep_visible(int(x), int(y), self.WP, round(self.content_h * S), round(30 * S))
         move_window(self.hwnd, x, y)
         self._apply_mode()
 
@@ -2873,6 +2876,9 @@ class App:
         r.bind("<MouseWheel>", self._on_wheel)
         r.bind("<Double-Button-1>", self._on_double)
         self.toast = Toast(self)
+        if CONFIG_PATH in _unread:
+            self.root.after(2000, lambda: self.toast.show_message(
+                MI["close"], T("cfg_unread"), hold=8000, sub=T("cfg_unread2")))
         self.root.after(30, self._tick)
         self.root.after(1500, self._keep_z)
 
@@ -3205,6 +3211,8 @@ class App:
                 # ducked for Discord right now: the volume to go back to is the one before that
                 self.sleep_fade = self.cfg.get("vol_restore") or cur
                 self._vol_mark(self.sleep_fade)
+                # else the Discord restore brings the volume back before Spotify has paused
+                self._duck = self._duck_fade = None
             self.volume.set(min(cur, self.sleep_fade * rem / 20))
 
     def _finish_sleep(self):
@@ -4247,6 +4255,23 @@ class App:
                         for i, k in enumerate(bkeys)]}
         self._sum_cache = (ck, res)
         return res
+
+    def _delete_import(self):
+        from tkinter import messagebox
+        if not messagebox.askyesno(T("imp_title"), T("imp_del_q"), icon="warning", default="no",
+                                   parent=self.root):
+            return
+        try:
+            os.remove(STATS_IMPORT_PATH)
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            messagebox.showerror(T("imp_title"), str(e), parent=self.root)
+            return
+        self.imported = {}
+        self.import_ver += 1
+        self._index_imported()
+        self.base_key = None
 
     def _import_data(self):
         from tkinter import filedialog, messagebox
@@ -5766,6 +5791,13 @@ class App:
         # after 2 min the menu item works again
         self.root.after(120000, lambda: setattr(self, "_updating", False))
 
+    def _refresh_startup(self):
+        """exe only: refresh the entry on every launch (writes the new path if the exe moved).
+        Dev / test copies must not touch the user's startup entry; nor do settings that couldn't
+        be read, where "startup" is only the default."""
+        if FROZEN and self.cfg["startup"] and CONFIG_PATH not in _unread:
+            self._set_startup(True)
+
     def _set_startup(self, on):
         """Launch at Windows startup: HKCU\\...\\Run entry (shown in Task Manager > Startup)."""
         self.cfg["startup"] = bool(on)
@@ -6447,6 +6479,9 @@ class MenuPanel:
             out += [{"t": "sep"},
                     {"t": "action", "id": "a_imp", "icon": MI["import"], "label": T("m_import"),
                      "do": self._then_close(app._import_data)}]
+            if app.imported:
+                out.append({"t": "action", "id": "a_impdel", "icon": MI["close"],
+                            "label": T("m_impdel"), "do": self._then_close(app._delete_import)})
         elif page == "lang":
             out += [{"t": "radio", "id": "r_tr", "label": "Türkçe", "on": LANG == "tr",
                      "do": lambda: app._set_lang("tr")},

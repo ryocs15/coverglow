@@ -624,6 +624,65 @@ def test_share_card_says_copied_only_if_it_was():
     assert said[0] == s.T("sh_card_ok") and said[1] != said[0], said
 
 
+def test_volume_stays_down_until_the_pause_after_a_sleep_fade():
+    vol = SimpleNamespace(v=0.8, talk=0.5)
+    vol.get, vol.set = (lambda: vol.v), (lambda x: setattr(vol, "v", x))
+    vol.peak = lambda names: vol.talk
+    later = []
+    t0 = time.monotonic()
+    app = SimpleNamespace(cfg=_cfg(react=False, duck=True, duck_apps=["discord.exe"], duck_level=30),
+                          volume=vol, _vol_pending=None, level=0.0, _lvl_lo=None, _duck=None,
+                          _duck_fade=None, _alarm_fade=None, sleep_fade=None, sleep_end=t0 + 21,
+                          sleep_choice=15, st={}, base_key=None,
+                          root=SimpleNamespace(after=lambda ms, fn: later.append(fn)))
+    app._vol_mark = lambda v: s.App._vol_mark(app, v)
+    app._duck_restore = lambda: s.App._duck_restore(app)
+    app._finish_sleep = lambda: s.App._finish_sleep(app)
+    for i in range(110):                      # 22 s of ticks; the talk ends during the fade
+        now = t0 + i * 0.2
+        vol.talk = 0.5 if i < 25 else 0.0
+        s.App._audio_tick(app, now, {"ok": True}, True)
+        s.App._sleep_tick(app, now, True)
+    assert len(later) == 1 and vol.v < 0.05, vol.v   # Spotify may not have paused yet
+    later[0]()
+    assert vol.v == 0.8
+
+
+def test_imported_data_can_be_deleted():
+    from tkinter import messagebox
+    s.STATS_IMPORT_PATH = os.path.join(tempfile.mkdtemp(), "stats_import.json")
+    open(s.STATS_IMPORT_PATH, "w").write("{}")
+    app = SimpleNamespace(imported={"2020-01-01": {"sec": 5}}, import_ver=1, base_key=1, root=None)
+    app._index_imported = lambda: s.App._index_imported(app)
+    old = messagebox.askyesno
+    try:
+        messagebox.askyesno = lambda *a, **k: False
+        s.App._delete_import(app)
+        assert app.imported and os.path.exists(s.STATS_IMPORT_PATH)
+        messagebox.askyesno = lambda *a, **k: True
+        s.App._delete_import(app)
+        assert app.imported == {} and app.import_ver == 2 and not os.path.exists(s.STATS_IMPORT_PATH)
+    finally:
+        messagebox.askyesno = old
+
+
+def test_unread_settings_do_not_turn_on_autostart():
+    calls = []
+    app = SimpleNamespace(cfg={"startup": True}, _set_startup=calls.append)
+    old = s.FROZEN
+    s.FROZEN = True
+    try:
+        s._unread.add(s.CONFIG_PATH)          # "startup" is only the default here
+        s.App._refresh_startup(app)
+        assert calls == []
+        s._unread.discard(s.CONFIG_PATH)
+        s.App._refresh_startup(app)
+        assert calls == [True]
+    finally:
+        s.FROZEN = old
+        s._unread.discard(s.CONFIG_PATH)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
