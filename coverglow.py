@@ -323,6 +323,7 @@ STRINGS = {
         # v8
         "tab_lyrics": "Sözler", "ly_loading": "Sözler aranıyor…", "ly_none": "Sözler bulunamadı",
         "ly_instr": "♪ Enstrümantal", "ly_plain": "Senkronize değil", "ly_err": "Sözler alınamadı",
+        "offline": "Çevrimdışı",
         "st_hours": "DİNLEME SAATLERİ", "st_streak": "Rekor: {n} gün",
         "st_days": "{n} gün", "st_streak_v": "{n} gün seri", "since": "{d}'den beri",
         "months_full": "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık",
@@ -467,6 +468,7 @@ STRINGS = {
                      "\"Download your data\", or the StreamingHistory .json files inside it."),
         "tab_lyrics": "Lyrics", "ly_loading": "Looking for lyrics…", "ly_none": "No lyrics found",
         "ly_instr": "♪ Instrumental", "ly_plain": "Not synced", "ly_err": "Couldn't load lyrics",
+        "offline": "Offline",
         "st_hours": "LISTENING HOURS", "st_streak": "Best: {n} days",
         "st_days": "{n} days", "st_streak_v": "{n}-day streak", "since": "since {d}",
         "months_full": ("January February March April May June July August September October "
@@ -2219,7 +2221,7 @@ class Lyrics:
             return
         if key == self.key:
             # on error (e.g. offline) retry by itself after a while
-            if self.state != "err" or time.monotonic() < getattr(self, "retry_at", 0):
+            if self.state not in ("err", "offline") or time.monotonic() < getattr(self, "retry_at", 0):
                 return
         self.key = key
         if key not in self.cache:
@@ -2287,7 +2289,7 @@ class Lyrics:
             if not is_transient(e):
                 log("could not fetch lyrics:", repr(e))
             self.retry_at = time.monotonic() + 20  # don't cache: retry in 20 s
-            self._apply(key, "err", False, [])
+            self._apply(key, "offline" if is_transient(e) else "err", False, [])
             return
         if not res:
             r = ("none", False, [])
@@ -2362,6 +2364,11 @@ class SpotifyWeb:
 
     def refresh_now(self):
         self.wake.set()
+
+    @property
+    def offline(self):
+        """The connection is down, or the list on screen is the saved one from the last run."""
+        return self.net_down or self.stale
 
     def snapshot(self):
         with self.lock:
@@ -4448,7 +4455,7 @@ class App:
                self.hist_off if self.cfg["list_tab"] in ("recent", "lists") else 0,
                (self.lyrics.version, self._lyric_index(), self._lyric_off())
                if self.cfg["list_tab"] == "lyrics" and not self.mini else None,
-               self._win_pos() if self.cfg["bg"] == "glass" else None)
+               self._win_pos() if self.cfg["bg"] == "glass" else None, self.web.offline)
         full = False
         if key != self.base_key:
             self.base_key = key
@@ -5092,8 +5099,10 @@ class App:
             items = [(it["name"], it["sub"], self._queue_thumb(it.get("url")),
                       fmt_time(it["dur"]) if it.get("dur") else "") for it in queue[:rows]]
         else:
-            message = (T(qerr[0], **qerr[1]) if qerr else
-                       T("loading") if queue is None else T("queue_empty"))
+            message = (T(qerr[0], **qerr[1]) if qerr else T("offline") if self.web.net_down
+                       else T("loading") if queue is None else T("queue_empty"))
+        # the list shown is the saved one: say so under it
+        note = bool(items) and connected and tab in ("queue", "lists") and self.web.offline
 
         if collapsed:
             body = 0
@@ -5104,7 +5113,7 @@ class App:
         elif need_connect:
             body = 86
         elif items:
-            body = len(items) * Q_ROW + Q_PAD
+            body = len(items) * Q_ROW + Q_PAD + (16 if note else 0)
         else:
             body = 64
         self._card(img, 0, X(y0), X(W), X(y0 + Q_HEAD + body), X(28))
@@ -5196,6 +5205,9 @@ class App:
                 d.text((X(W - 24), X(cy)), right, font=F["qsub"],
                        fill=P["on_surface_variant"] + (255,), anchor="rm")
             hits.append((hid, 8, ry, W - 8, ry + Q_ROW))
+        if note:
+            d.text((X(W / 2), X(top + len(items) * Q_ROW + 8)), T("offline"), font=F["tiny"],
+                   fill=P["on_surface_variant"] + (255,), anchor="mm")
         if tab in ("recent", "lists"):  # scroll indicator (if there are more rows)
             total = self._scroll_total()
             if total > rows:
@@ -5414,7 +5426,7 @@ class App:
             msg = T("waiting_title")
         else:
             msg = {"loading": T("ly_loading"), "none": T("ly_none"), "instr": T("ly_instr"),
-                   "err": T("ly_err")}.get(self.lyrics.state)
+                   "err": T("ly_err"), "offline": T("offline")}.get(self.lyrics.state)
         lines = self.lyrics.lines()
         if msg or not lines:
             d.text((X(W / 2), X(top + body / 2 - 6)), msg or T("ly_none"), font=F["body"],

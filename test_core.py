@@ -878,6 +878,33 @@ def test_half_written_queue_cache_is_ignored():
     assert web.queue is None and web.stale is False
 
 
+def test_offline_is_known_from_drops_and_saved_lists():
+    web = s.SpotifyWeb({})
+    assert web.offline is False
+    web.net_down = True
+    assert web.offline is True
+    web.net_down, web.stale = False, True
+    assert web.offline is True
+
+
+def test_lyrics_say_offline_on_a_dropped_connection_and_try_again():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    ly = s.Lyrics()
+    ly._get = lambda path, params: _raise(urllib.error.URLError(OSError("getaddrinfo failed")))
+    ly.key = ("T", "A")
+    ly._fetch(("T", "A"), None, None)
+    assert ly.state == "offline", ly.state
+    ly.retry_at = 0
+    ly._get = lambda path, params: {"plainLyrics": "la"}
+    ly.request("T", "A", None, None)
+    time.sleep(0.3)
+    assert ly.state == "ok", ly.state
+    ly._get = lambda path, params: _raise(ValueError("bad json"))
+    ly.key = ("U", "A")
+    ly._fetch(("U", "A"), None, None)
+    assert ly.state == "err"               # a real error still says so
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
