@@ -2263,6 +2263,13 @@ class Lyrics:
         self._apply(key, *r)
 
 
+def poll_interval(playing, watching, fails):
+    """Seconds between queue checks. Song changes and button presses check at once anyway, so
+    the list is only polled often while it's on screen; after failures the wait doubles."""
+    base = 8 if playing and watching else 60
+    return min(60, base * 2 ** fails)
+
+
 # ------------------------------------------------------------------ Spotify Web API (queue)
 class SpotifyWeb:
     def __init__(self, cfg):
@@ -2276,6 +2283,7 @@ class SpotifyWeb:
         self.expires = 0.0
         self.track_key = None
         self.playing = False
+        self.watching = True    # the Up next list is on screen (set by the App every tick)
         self.thumbs = {}
         self.current = None  # current track id, artist / album links
         self.liked = {}      # track id -> liked?
@@ -2609,7 +2617,7 @@ class SpotifyWeb:
                 self.version += 1
 
     def _run(self):
-        last = 0.0
+        last, fails = 0.0, 0
         while True:
             woke = self.wake.wait(1.0)
             self.wake.clear()
@@ -2618,7 +2626,7 @@ class SpotifyWeb:
                 log(report)
             if not self.connected:
                 continue
-            interval = 8 if self.playing else 30
+            interval = poll_interval(self.playing, self.watching, fails)
             again = self._again and time.time() >= self._again
             if woke or again or time.time() - last > interval:
                 if woke:
@@ -2629,10 +2637,12 @@ class SpotifyWeb:
                 last = time.time()
                 try:
                     self._fetch()
+                    fails = 0
                     if self.net_down:
                         self.net_down = False
                         log("connection is back")
                 except Exception as e:  # noqa: BLE001
+                    fails = min(fails + 1, 3)
                     if not is_transient(e):
                         log("could not fetch queue:", repr(e))
                     elif not self.net_down:  # one line for the whole outage
@@ -3456,6 +3466,11 @@ class App:
             self.lyrics.request(st.get("title"), st.get("artist"), st.get("album"), st.get("end"))
         if self.cfg["list_tab"] == "lists" and self.cfg["show_queue"] and not self.mini:
             self.web.load_playlists()
+        watching = (self.cfg["show_queue"] and self.cfg["list_tab"] == "queue"
+                    and not self.cfg["queue_collapsed"] and not self.mini)
+        if watching and not self.web.watching:   # the list just came into view: refresh it now
+            self.web.refresh_now()
+        self.web.watching = watching
         if st.get("ok") and not self.pending:  # refresh for the tracks in between while skipping
             self.web.notify((st["title"], st["artist"]), playing)
             if st.get("title") and (st.get("art_changed") or self.last is None

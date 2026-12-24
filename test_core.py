@@ -760,6 +760,16 @@ def test_gzip_error_body_does_not_crash_like_check():
     assert web.has_library and web.liked.get("t") is None
 
 
+def test_queue_is_checked_rarely_unless_shown():
+    assert s.poll_interval(True, True, 0) == 8
+    assert s.poll_interval(True, False, 0) == 60
+    assert s.poll_interval(False, True, 0) == 60
+    assert s.poll_interval(True, True, 1) == 16
+    assert s.poll_interval(True, True, 2) == 32
+    assert s.poll_interval(True, True, 5) == 60
+    assert s.poll_interval(False, False, 9) == 60
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
