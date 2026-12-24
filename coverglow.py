@@ -2308,8 +2308,9 @@ class Lyrics:
         if len(self.cache) > 60:
             self.cache.clear()
         self.cache[key] = r
-        cache_write(cache_file("lyrics", "\t".join(key)), json.dumps(r).encode())
-        cache_trim("lyrics", 500)
+        if r[0] != "none":   # lrclib may add missing lyrics later: ask again next run
+            cache_write(cache_file("lyrics", "\t".join(key)), json.dumps(r).encode())
+            cache_trim("lyrics", 500)
         self._apply(key, *r)
 
 
@@ -5781,6 +5782,8 @@ class App:
                 self.media.command("seek", target)
         elif a in ("lo-", "lo0", "lo+"):
             self._shift_lyrics({"lo-": -0.25, "lo0": 0, "lo+": 0.25}[a])
+        elif a.startswith("q") and self.web.stale:
+            self.web.refresh_now()   # yesterday's saved list: its rows aren't Spotify's real queue
         elif a.startswith("q"):
             n = int(a[1:]) + 1
             _c, queue, _e, _v = self.web.snapshot()

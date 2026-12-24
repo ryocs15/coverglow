@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import coverglow as s
 
+s.CACHE_DIR = tempfile.mkdtemp()   # never the real cache next to coverglow.py
+
 
 def test_import_dedupes_both_export_formats():
     d = tempfile.mkdtemp()
@@ -952,6 +954,35 @@ def test_one_media_error_does_not_show_spotify_closed():
     asyncio.run(run())
     assert all(x.get("ok") for x in seen), seen        # one or two errors in a row: no "closed"
     assert m.state == {"ok": False}                    # three in a row: Spotify is really gone
+
+
+def test_cache_folder_is_ignored_by_git():
+    lines = open(os.path.join(os.path.dirname(os.path.abspath(s.__file__)), ".gitignore"),
+                 encoding="utf-8").read().split()
+    assert "cache/" in lines
+
+
+def test_a_row_of_the_saved_queue_does_not_skip():
+    sent, later = [], []
+    web = s.SpotifyWeb({})
+    web.queue = [{"id": "1", "name": "Old", "sub": "A", "url": None, "dur": 10.0}]
+    web.stale = True
+    app = SimpleNamespace(st={"ok": True}, web=web, pending=None,
+                          media=SimpleNamespace(command=lambda *a: sent.append(a)),
+                          root=SimpleNamespace(after=lambda ms, fn: later.append(fn)))
+    s.App._action(app, "q0")
+    assert sent == [] and app.pending is None   # yesterday's list: Spotify's real queue differs
+    assert web.wake.is_set()                     # but ask for the real one now
+
+
+def test_no_lyrics_is_not_kept_on_disk():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    ly = s.Lyrics()
+    ly._get = lambda path, params: _raise(_http_error(404)) if path == "/get" else []
+    ly.key = ("New", "A")
+    ly._fetch(("New", "A"), None, None)
+    assert ly.state == "none"
+    assert not os.path.exists(s.cache_file("lyrics", "New\tA"))   # lrclib may add them later
 
 
 if __name__ == "__main__":

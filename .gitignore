@@ -14,3 +14,6 @@ build/
 dist/
 __pycache__/
 *.pyc
+
+# Offline cache (covers, queue, lyrics)
+cache/
