@@ -722,6 +722,44 @@ def test_downloads_are_counted():
         s.urllib.request.urlopen = old
 
 
+def test_replies_are_asked_compressed_and_unpacked():
+    import gzip
+    plain = b'{"a":1}' * 200
+    seen, old = [], s.urllib.request.urlopen
+    try:
+        s.urllib.request.urlopen = _fake_urlopen(
+            _Resp(gzip.compress(plain), {"Content-Encoding": "gzip"}), seen)
+        s.NET.update(wire=0, body=0, n=0)
+        assert s.http_read("https://x") == plain
+        assert seen[0].get_header("Accept-encoding") == "gzip"
+        assert s.NET["wire"] < s.NET["body"] == len(plain), s.NET
+        req = s.urllib.request.Request("https://y", headers={"User-Agent": "UA"})
+        assert s.http_read(req) == plain
+        assert seen[1].get_header("User-agent") == "UA" and seen[1].get_header("Accept-encoding") == "gzip"
+    finally:
+        s.urllib.request.urlopen = old
+
+
+def test_uncompressed_replies_still_work():
+    old = s.urllib.request.urlopen
+    try:
+        s.urllib.request.urlopen = _fake_urlopen(_Resp(b"plain"))
+        assert s.http_read("https://x") == b"plain"
+    finally:
+        s.urllib.request.urlopen = old
+
+
+def test_gzip_error_body_does_not_crash_like_check():
+    import gzip
+    import io
+    err = urllib.error.HTTPError("u", 403, "x", {"Content-Encoding": "gzip"},
+                                 io.BytesIO(gzip.compress(b'{"error": "no"}')))
+    web = s.SpotifyWeb({"scopes": s.SCOPES})
+    web._library = lambda tid, m: _raise(err)
+    web._check_liked("t")
+    assert web.has_library and web.liked.get("t") is None
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

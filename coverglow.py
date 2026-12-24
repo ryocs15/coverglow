@@ -16,6 +16,7 @@ The up-next queue uses the Spotify Web API (PKCE, no client secret needed).
 import asyncio
 import base64
 import colorsys
+import gzip
 import ctypes
 import hashlib
 import io
@@ -2129,12 +2130,19 @@ def net_report(now):
 def http_read(req, timeout=15, tries=2, idempotent=True):
     """Send the request and return the body; on a dropped connection / timeout retry after a short
     wait. Requests that must not be sent twice (idempotent=False) are only retried if the server
-    never received them (connection failed). HTTPError is raised as is."""
+    never received them (connection failed). HTTPError is raised as is.
+    Asks for a compressed reply and returns it unpacked."""
+    if isinstance(req, str):
+        req = urllib.request.Request(req)
+    req.add_header("Accept-Encoding", "gzip")
     for i in range(tries):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 body = r.read()
+                packed = r.headers.get("Content-Encoding") == "gzip"
             NET["wire"] += len(body)
+            if packed:
+                body = gzip.decompress(body)
             NET["body"] += len(body)
             NET["n"] += 1
             return body
