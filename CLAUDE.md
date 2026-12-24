@@ -57,7 +57,8 @@ Reply to the user in the language they write in (the maintainer writes in Turkis
   Code comments, logs and docs are in English.
 - **Settings:** `config.json` (give defaults with `cfg.setdefault` in `App.__init__`). The exe keeps its files
   in `%APPDATA%\Coverglow` (source runs: next to coverglow.py): config.json, stats.json (live stats), stats_import.json (imported Spotify
-  history), history.json, last_track.json, widget.log.
+  history), history.json, last_track.json, widget.log, and `cache/` (covers, queue.json, playlists.json, lyrics:
+  disposable, read with `cache_read`, written with `cache_write`; never use the unreadable-file rule there).
 
 ## Rules
 - The refresh_token in `config.json` is secret: never print, log or commit it. Personal data files must
