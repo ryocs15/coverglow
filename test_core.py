@@ -825,6 +825,59 @@ def test_cache_keeps_only_the_newest_files():
     assert left == sorted(os.path.basename(s.cache_file("covers", str(i))) for i in (2, 3, 4))
 
 
+_LOGGED_IN = {"client_id": "c", "refresh_token": "fake"}
+
+
+def test_saved_queue_shows_at_startup_until_a_fetch_works():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    items = [{"id": "1", "name": "Old song", "sub": "A", "url": None, "dur": 100.0}]
+    s.SpotifyWeb(dict(_LOGGED_IN))._set(items, None)
+    web = s.SpotifyWeb(dict(_LOGGED_IN))
+    assert web.queue == items and web.stale is True
+    new = {"currently_playing": {"name": "Now", "id": "n"},
+           "queue": [{"id": "2", "name": "New song", "artists": [{"name": "B"}], "duration_ms": 1000}]}
+    web._api = lambda path, *a, **k: new
+    web._fetch()
+    assert [q["name"] for q in web.queue] == ["New song"] and web.stale is False
+    assert s.SpotifyWeb({}).queue is None          # not logged in: nothing shown from disk
+
+
+def test_saved_playlists_show_at_startup():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    web = s.SpotifyWeb(dict(_LOGGED_IN))
+    web._api = lambda path, *a, **k: {"items": [{"name": "Mix", "uri": "spotify:playlist:1"}]}
+    web._fetch_playlists()
+    assert [p["name"] for p in s.SpotifyWeb(dict(_LOGGED_IN)).playlists] == ["Mix"]
+
+
+def test_lyrics_come_from_disk_without_internet():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    ly = s.Lyrics()
+    ly._get = lambda path, params: {"syncedLyrics": "[00:01.00]Hello\n[00:02.50]World"}
+    ly.key = ("T", "A")
+    ly._fetch(("T", "A"), None, None)
+    offline = s.Lyrics()
+    offline._get = lambda path, params: _raise(urllib.error.URLError("down"))
+    offline.request("T", "A", None, None)
+    assert offline.state == "ok" and offline.lines() == [(1.0, "Hello"), (2.5, "World")]
+    ly.key = ("X", "A")
+    ly._get = lambda path, params: _raise(urllib.error.URLError("down"))
+    ly._fetch(("X", "A"), None, None)              # errors are never saved
+    assert not os.path.exists(s.cache_file("lyrics", "X\tA"))
+
+
+def test_cache_names_are_safe():
+    name = os.path.basename(s.cache_file("lyrics", 'a/b:c?"d'))
+    assert all(c in "0123456789abcdef" for c in name), name
+
+
+def test_half_written_queue_cache_is_ignored():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    open(os.path.join(s.CACHE_DIR, "queue.json"), "w").write('[{"id": "1", "na')
+    web = s.SpotifyWeb(dict(_LOGGED_IN))
+    assert web.queue is None and web.stale is False
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

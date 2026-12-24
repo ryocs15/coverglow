@@ -99,6 +99,15 @@ def cache_trim(kind, keep):
         pass
 
 
+def cache_read(path):
+    """Parsed JSON cache file, or None if missing / broken (a cache is never worth an error)."""
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return None
+
+
 def cache_write(path, data):
     """Write bytes whole (temp file + rename) or not at all; a cache that can't be written is skipped."""
     try:
@@ -2213,6 +2222,11 @@ class Lyrics:
             if self.state != "err" or time.monotonic() < getattr(self, "retry_at", 0):
                 return
         self.key = key
+        if key not in self.cache:
+            saved = cache_read(cache_file("lyrics", "\t".join(key)))
+            if isinstance(saved, list) and len(saved) == 3:
+                state, synced, lines = saved
+                self.cache[key] = (state, synced, [tuple(x) for x in lines])
         if key in self.cache:
             self._apply(key, *self.cache[key])
             return
@@ -2288,6 +2302,8 @@ class Lyrics:
         if len(self.cache) > 60:
             self.cache.clear()
         self.cache[key] = r
+        cache_write(cache_file("lyrics", "\t".join(key)), json.dumps(r).encode())
+        cache_trim("lyrics", 500)
         self._apply(key, *r)
 
 
@@ -2304,7 +2320,10 @@ class SpotifyWeb:
         self.cfg = cfg
         self.lock = threading.Lock()
         self.token_lock = threading.Lock()
-        self.queue = None
+        # last known queue / playlists: shown at once at startup and while offline
+        saved = cache_read(os.path.join(CACHE_DIR, "queue.json")) if self.connected else None
+        self.queue = saved if isinstance(saved, list) else None
+        self.stale = self.queue is not None   # shown from disk, no fetch has worked yet
         self.error = None
         self.version = 0
         self.access = None
@@ -2320,7 +2339,8 @@ class SpotifyWeb:
         self.auth_error = False
         self.net_down = False   # is a connection outage ongoing (avoids repeated log lines)
         self._again = 0.0       # second refresh time after a track change
-        self.playlists = None   # None: not loaded yet
+        saved = cache_read(os.path.join(CACHE_DIR, "playlists.json")) if self.connected else None
+        self.playlists = saved if isinstance(saved, list) else None   # None: not loaded yet
         self.playlists_err = False
         self._pl_next = 0.0     # don't ask again before this time
         self._blocked = 0.0     # Spotify said 429: no requests before this time
@@ -2351,6 +2371,8 @@ class SpotifyWeb:
         with self.lock:
             self.queue, self.error = queue, error
             self.version += 1
+        if queue is not None and error is None:
+            cache_write(os.path.join(CACHE_DIR, "queue.json"), json.dumps(queue).encode())
 
     # -- HTTP
     def _post_token(self, data):
@@ -2485,6 +2507,8 @@ class SpotifyWeb:
                             "url": imgs[0]["url"] if imgs else None})
             if not self.connected:   # disconnected meanwhile
                 return
+            if out != self.playlists:
+                cache_write(os.path.join(CACHE_DIR, "playlists.json"), json.dumps(out).encode())
             self.playlists, self.playlists_err = out, False
         except Exception as e:  # noqa: BLE001
             if not is_transient(e):
@@ -2599,6 +2623,7 @@ class SpotifyWeb:
             elif self.error != ("err_http", {"code": e.code}):
                 self._set(self.queue, ("err_http", {"code": e.code}))
             return
+        stale, self.stale = self.stale, False
         cp = data.get("currently_playing") or {}
         tid = cp.get("id") if cp.get("type", "track") == "track" else None
         self.current = {
@@ -2627,7 +2652,7 @@ class SpotifyWeb:
             items.append({"id": it.get("id"), "name": it.get("name", ""), "sub": sub,
                           "url": url, "dur": (it.get("duration_ms") or 0) / 1000})
         old = [i["id"] for i in self.queue] if self.queue else None
-        if old != [i["id"] for i in items] or self.error:
+        if old != [i["id"] for i in items] or self.error or stale:
             self._set(items, None)  # show the list without waiting for covers
         missing = [i["url"] for i in items if i["url"] and i["url"] not in self.thumbs]
         if missing:
@@ -2773,6 +2798,11 @@ class SpotifyWeb:
         self.access = None
         self._forget_playlists()
         self._set(None, None)
+        for name in ("queue.json", "playlists.json"):   # the account's data goes with it
+            try:
+                os.remove(os.path.join(CACHE_DIR, name))
+            except OSError:
+                pass
 
 
 # ------------------------------------------------------------------ app
