@@ -770,6 +770,61 @@ def test_queue_is_checked_rarely_unless_shown():
     assert s.poll_interval(False, False, 9) == 60
 
 
+def _png(color=(200, 30, 30)):
+    import io
+    b = io.BytesIO()
+    s.Image.new("RGB", (8, 8), color).save(b, "PNG")
+    return b.getvalue()
+
+
+def test_cover_is_downloaded_once():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    calls, old = [], s.http_read
+    s.http_read = lambda url, timeout=15, **k: (calls.append(url), _png())[1]
+    try:
+        web = s.SpotifyWeb({})
+        web._thumb("https://i.scdn.co/a")
+        web.thumbs.clear()
+        web._thumb("https://i.scdn.co/a")
+        assert len(calls) == 1, calls
+        assert web.thumbs["https://i.scdn.co/a"].getpixel((0, 0)) == (200, 30, 30)
+    finally:
+        s.http_read = old
+
+
+def test_broken_or_unwritable_cover_cache_falls_back():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    calls, old = [], s.http_read
+    s.http_read = lambda url, timeout=15, **k: (calls.append(url), _png())[1]
+    try:
+        web = s.SpotifyWeb({})
+        path = s.cache_file("covers", "https://i.scdn.co/b")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "wb").write(b"half a jpg")
+        web._thumb("https://i.scdn.co/b")
+        assert len(calls) == 1 and web.thumbs["https://i.scdn.co/b"] is not None
+        assert open(path, "rb").read() == _png()   # replaced with the good copy
+        blocker = os.path.join(tempfile.mkdtemp(), "file")
+        open(blocker, "w").write("x")
+        s.CACHE_DIR = blocker                       # folder can't be made: still works
+        web._thumb("https://i.scdn.co/c")
+        assert web.thumbs["https://i.scdn.co/c"] is not None
+    finally:
+        s.http_read = old
+
+
+def test_cache_keeps_only_the_newest_files():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    for i in range(5):
+        p = s.cache_file("covers", str(i))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        open(p, "w").write("x")
+        os.utime(p, (1000 + i, 1000 + i))
+    s.cache_trim("covers", 3)
+    left = sorted(os.listdir(os.path.dirname(s.cache_file("covers", "0"))))
+    assert left == sorted(os.path.basename(s.cache_file("covers", str(i))) for i in (2, 3, 4))
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

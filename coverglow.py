@@ -80,6 +80,34 @@ def ease(speed, ms):
     duration at 30 or 60 fps."""
     return 1 - (1 - speed) ** (ms / 16)
 LOG_PATH = os.path.join(APP_DIR, "widget.log")
+CACHE_DIR = os.path.join(APP_DIR, "cache")   # covers, queue, lyrics: disposable, refetched if lost
+
+
+def cache_file(kind, key):
+    """Path of a cache file; named by a hash, so any title or URL is a safe file name."""
+    return os.path.join(CACHE_DIR, kind, hashlib.sha1(key.encode("utf-8")).hexdigest()[:20])
+
+
+def cache_trim(kind, keep):
+    """Delete the oldest files of one cache kind beyond keep."""
+    try:
+        folder = os.path.join(CACHE_DIR, kind)
+        files = sorted((os.path.join(folder, f) for f in os.listdir(folder)), key=os.path.getmtime)
+        for f in files[:-keep]:
+            os.remove(f)
+    except OSError:
+        pass
+
+
+def cache_write(path, data):
+    """Write bytes whole (temp file + rename) or not at all; a cache that can't be written is skipped."""
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "wb") as f:
+            f.write(data)
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
 FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
 
 # no stderr under pythonw: write errors to a file
@@ -2545,8 +2573,16 @@ class SpotifyWeb:
             return
         if len(self.thumbs) > 60:  # don't grow unbounded; needed covers are downloaded again
             self.thumbs.clear()
+        path = cache_file("covers", url)
         try:
-            self.thumbs[url] = Image.open(io.BytesIO(http_read(url, timeout=10))).convert("RGB")
+            self.thumbs[url] = Image.open(path).convert("RGB")
+            return
+        except Exception:  # noqa: BLE001  not cached yet, or a broken file
+            pass
+        try:
+            data = http_read(url, timeout=10)
+            self.thumbs[url] = Image.open(io.BytesIO(data)).convert("RGB")
+            cache_write(path, data)
         except Exception as e:  # noqa: BLE001
             if not is_transient(e):  # if the connection dropped, try again later
                 self.thumbs[url] = None
@@ -2608,6 +2644,7 @@ class SpotifyWeb:
 
         with ThreadPoolExecutor(max_workers=4) as ex:
             list(ex.map(one, urls))
+        cache_trim("covers", 400)
 
     def pop_queue(self, n):
         """When a track is picked from up next, drop the skipped tracks from the list at once."""
