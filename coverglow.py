@@ -2111,6 +2111,21 @@ def is_transient(e):
     return isinstance(e, _TRANSIENT)
 
 
+NET = {"wire": 0, "body": 0, "n": 0}   # downloaded since the last report: as sent, unpacked, requests
+_net_t = [time.monotonic()]
+
+
+def net_report(now):
+    """Once an hour: a log line with the internet use since the last one (then starts again)."""
+    if now - _net_t[0] < 3600:
+        return None
+    _net_t[0] = now
+    line = (f'internet, last hour: {NET["wire"] / 1e6:.1f} MB ({NET["body"] / 1e6:.1f} MB unpacked), '
+            f'{NET["n"]} requests')
+    NET.update(wire=0, body=0, n=0)
+    return line
+
+
 def http_read(req, timeout=15, tries=2, idempotent=True):
     """Send the request and return the body; on a dropped connection / timeout retry after a short
     wait. Requests that must not be sent twice (idempotent=False) are only retried if the server
@@ -2118,7 +2133,11 @@ def http_read(req, timeout=15, tries=2, idempotent=True):
     for i in range(tries):
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return r.read()
+                body = r.read()
+            NET["wire"] += len(body)
+            NET["body"] += len(body)
+            NET["n"] += 1
+            return body
         except Exception as e:  # noqa: BLE001
             retry = is_transient(e)
             if retry and not idempotent:
@@ -2586,6 +2605,9 @@ class SpotifyWeb:
         while True:
             woke = self.wake.wait(1.0)
             self.wake.clear()
+            report = net_report(time.monotonic())
+            if report:
+                log(report)
             if not self.connected:
                 continue
             interval = 8 if self.playing else 30

@@ -683,6 +683,45 @@ def test_unread_settings_do_not_turn_on_autostart():
         s._unread.discard(s.CONFIG_PATH)
 
 
+class _Resp:
+    """Fake urlopen() reply."""
+    def __init__(self, body, headers=None):
+        self.body, self.headers = body, headers or {}
+
+    def read(self):
+        return self.body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _fake_urlopen(reply, seen=None):
+    def urlopen(req, timeout=None):
+        if seen is not None:
+            seen.append(req)
+        return reply() if callable(reply) else reply
+    return urlopen
+
+
+def test_downloads_are_counted():
+    old = s.urllib.request.urlopen
+    try:
+        s.urllib.request.urlopen = _fake_urlopen(_Resp(b"x" * 1000))
+        s.NET.update(wire=0, body=0, n=0)
+        s.http_read("https://x")
+        s.http_read("https://x")
+        assert s.NET == {"wire": 2000, "body": 2000, "n": 2}, s.NET
+        assert s.net_report(time.monotonic()) is None   # less than an hour since the last one
+        line = s.net_report(time.monotonic() + 3601)
+        assert "MB" in line and "2 requests" in line, line
+        assert s.NET["n"] == 0
+    finally:
+        s.urllib.request.urlopen = old
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
