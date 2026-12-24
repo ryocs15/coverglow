@@ -495,7 +495,7 @@ def test_closing_the_menu_frees_its_drawing_memory():
     count = lambda: u32.GetGuiResources(ctypes.c_void_p(k32.GetCurrentProcess()), 0)
     before = count()
     for _ in range(20):
-        m = SimpleNamespace(_closing=False, top=SimpleNamespace(destroy=lambda: None),
+        m = SimpleNamespace(_closing=False, _jobs=set(), top=SimpleNamespace(destroy=lambda: None),
                             surface=s.LayeredSurface(None, 50, 50))
         s.MenuPanel.close(m)
     assert count() - before < 5, f"{count() - before} GDI objects left"
@@ -903,6 +903,55 @@ def test_lyrics_say_offline_on_a_dropped_connection_and_try_again():
     ly.key = ("U", "A")
     ly._fetch(("U", "A"), None, None)
     assert ly.state == "err"               # a real error still says so
+
+
+def test_closing_the_menu_cancels_its_timers():
+    import inspect
+    import tkinter as tk
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        m = SimpleNamespace(_closing=False, _jobs=set(), top=tk.Toplevel(root),
+                            surface=SimpleNamespace(close=lambda: None))
+        s.MenuPanel._after(m, 5000, lambda: None)
+        s.MenuPanel._after(m, 5000, lambda: None)
+        s.MenuPanel.close(m)
+        assert not set(m._jobs) & set(root.tk.call("after", "info")), "menu timers still pending"
+    finally:
+        root.destroy()
+    # every timer of the menu goes through _after (destroy() leaves bare after() timers running,
+    # and a later widget can be called by one of them: "PillButton ... missing '_e'")
+    src = inspect.getsource(s.MenuPanel).replace("def _after", "")
+    assert ".after(" not in src.replace("self.top.after(ms", ""), "a menu timer bypasses _after"
+
+
+def test_one_media_error_does_not_show_spotify_closed():
+    import asyncio
+    results = [OSError("RPC"), None, OSError("RPC"), OSError("RPC"), None,
+               OSError("RPC"), OSError("RPC"), OSError("RPC")]
+    seen = []
+
+    async def poll_once():
+        if not results:
+            raise asyncio.CancelledError
+        seen.append(dict(m.state))
+        r = results.pop(0)
+        if r:
+            raise r
+        m.state = {"ok": True, "title": "A"}
+
+    async def run():
+        m._wake = asyncio.Event()
+        try:
+            await s.MediaWorker._poll_forever(m)
+        except asyncio.CancelledError:
+            pass
+
+    m = SimpleNamespace(lock=threading.Lock(), state={"ok": True, "title": "A"}, manager=None,
+                        fast_until=float("inf"), _fails=0, _poll_once=poll_once)
+    asyncio.run(run())
+    assert all(x.get("ok") for x in seen), seen        # one or two errors in a row: no "closed"
+    assert m.state == {"ok": False}                    # three in a row: Spotify is really gone
 
 
 if __name__ == "__main__":

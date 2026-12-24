@@ -1032,11 +1032,11 @@ def fullscreen_info(own=()):
         ctypes.windll.shell32.SHQueryUserNotificationState(ctypes.byref(state))
         hwnd = user32.GetForegroundWindow()
         cls = window_class(hwnd)
-        desc = f"on={cls or '-'} durum={state.value}"
+        desc = f"top={cls or '-'} state={state.value}"
         if not hwnd or hwnd in own or cls in _SHELL_CLASSES:
             # we / the desktop are in front; if Windows still says fullscreen use the primary monitor
             if state.value in (3, 4):
-                return monitor_info(user32.GetDesktopWindow()).rcMonitor, desc + " (sistem)"
+                return monitor_info(user32.GetDesktopWindow()).rcMonitor, desc + " (system)"
             return None, desc
         m = monitor_info(hwnd).rcMonitor
         if state.value in (2, 3, 4):
@@ -1046,12 +1046,12 @@ def fullscreen_info(own=()):
         ix = max(0, min(rc.right, m.right) - max(rc.left, m.left))
         iy = max(0, min(rc.bottom, m.bottom) - max(rc.top, m.top))
         area = (m.right - m.left) * (m.bottom - m.top)
-        desc += f" kaplama=%{round(100 * ix * iy / max(1, area))}"
+        desc += f" covers={round(100 * ix * iy / max(1, area))}%"
         if ix * iy >= 0.97 * area:
             return m, desc
         return None, desc
     except Exception as e:  # noqa: BLE001
-        return None, f"hata {e!r}"
+        return None, f"error {e!r}"
 
 
 def covered_by_foreground(rect, own=()):
@@ -2004,6 +2004,7 @@ class MediaWorker:
         self.lock = threading.Lock()
         self.state = {"ok": False}
         self.manager = None
+        self._fails = 0     # media errors in a row
         self.session = None
         self._last_track = None
         self._wake = None
@@ -2082,11 +2083,14 @@ class MediaWorker:
         while True:
             try:
                 await self._poll_once()
+                self._fails = 0
             except Exception as e:  # noqa: BLE001
                 log("media error:", repr(e))
-                with self.lock:
-                    self.state = {"ok": False}
-                self.manager = None
+                self.manager = None   # reconnect on the next poll
+                self._fails += 1
+                if self._fails >= 3:  # one RPC hiccup of Windows' media service isn't "Spotify closed"
+                    with self.lock:
+                        self.state = {"ok": False}
             # right after a command (skip etc.) poll often so the change shows at once
             fast = time.monotonic() < self.fast_until
             try:
@@ -3563,9 +3567,8 @@ class App:
                     show = self.cfg["notify"] and (fs is not None or (
                         self.cfg["mode"] == "desktop"
                         and own_window_at_cursor() in (None, self.toast.hwnd)))
-                    if fs is not None or self.cfg.get("debug_toast"):
-                        # short diagnostic line to find out why it's hidden in games
-                        log(f"bildirim: tam_ekran={fs is not None} gosterildi={bool(show)} {why}")
+                    if self.cfg.get("debug_toast"):   # why a toast was / wasn't shown
+                        log(f"toast: fullscreen={fs is not None} shown={bool(show)} {why}")
                     if show:
                         self.toast.show(st, fs)
                 else:
@@ -6172,7 +6175,8 @@ class Toast:
         h, n = user32.GetTopWindow(None), 0
         while h and n < 3000:
             if h == self.hwnd:
-                log("toast z-order: above the game")
+                if self.app.cfg.get("debug_toast"):
+                    log("toast z-order: above the game")
                 return
             if h == fg:
                 log("toast z-order: stayed BELOW the game")
@@ -6210,6 +6214,7 @@ class MenuPanel:
         cls._inst = MenuPanel(app, x, y)
 
     def __init__(self, app, x, y):
+        self._jobs = set()   # pending timers, cancelled on close
         self.app = app
         self.S = S = app.dpi
         self._font_spec = {k: (n, px, n == "seguisb.ttf") for k, (n, px) in {
@@ -6253,7 +6258,7 @@ class MenuPanel:
         t.focus_force()
         user32.SetForegroundWindow(self.hwnd)
         self._fade(0)
-        t.after(250, lambda: t.bind("<FocusOut>", self._on_focus_out))
+        self._after(250, lambda: t.bind("<FocusOut>", self._on_focus_out))
         self._was_down = True
         self._watch()
 
@@ -6271,7 +6276,7 @@ class MenuPanel:
                 self.close()
                 return
         self._was_down = down
-        self.top.after(40, self._watch)
+        self._after(40, self._watch)
 
     # -- helpers
     @staticmethod
@@ -6296,13 +6301,27 @@ class MenuPanel:
         self.surface.alpha = min(255, round(255 * (step + 1) / 5))
         self.surface._commit(None)
         if step < 4:
-            self.top.after(14, lambda: self._fade(step + 1))
+            self._after(14, lambda: self._fade(step + 1))
+
+    def _after(self, ms, fn):
+        """Timer that close() cancels (destroy() alone leaves it running)."""
+        def run():
+            self._jobs.discard(job)
+            fn()
+        job = self.top.after(ms, run)
+        self._jobs.add(job)
+        return job
 
     def close(self):
         if self._closing:
             return
         self._closing = True
         MenuPanel._inst = None
+        for job in self._jobs:
+            try:
+                self.top.after_cancel(job)
+            except tk.TclError:
+                pass
         try:
             self.top.destroy()
         except tk.TclError:
@@ -6311,7 +6330,7 @@ class MenuPanel:
 
     def _on_focus_out(self, _e):
         # close if focus really moved to another window
-        self.top.after(60, lambda: (None if self._closing or
+        self._after(60, lambda: (None if self._closing or
                                     user32.GetForegroundWindow() == self.hwnd else self.close()))
 
     def _back_or_close(self):
@@ -6340,7 +6359,7 @@ class MenuPanel:
             if i < len(seq):
                 self.surface.alpha = seq[i]
                 self.surface._commit(None)
-                self.top.after(14, lambda: step(seq, i + 1, then))
+                self._after(14, lambda: step(seq, i + 1, then))
             elif then:
                 then()
 
@@ -6388,7 +6407,7 @@ class MenuPanel:
             if self._closing:
                 return
             if th.is_alive():
-                self.top.after(150, wait)
+                self._after(150, wait)
             elif self.pages[-1] == "devices":
                 self.render()
 
@@ -6825,7 +6844,7 @@ class MenuPanel:
         if animate and not getattr(self, "_slide_job", None):
             self._slide_due = next_due(getattr(self, "_slide_due", 0.0), time.monotonic(),
                                        app.frame_ms())
-            self._slide_job = self.top.after(
+            self._slide_job = self._after(
                 max(1, round((self._slide_due - time.monotonic()) * 1000)), self._slide_frame)
 
         # place in the window: shadow + card + content
