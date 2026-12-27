@@ -1018,6 +1018,20 @@ def test_a_cover_in_use_stays_in_the_cache():
         s.http_read = old
 
 
+def test_a_song_on_repeat_counts_every_play():
+    app = SimpleNamespace(stats={"days": {}}, _stat_t=0.0, _stat_saved=1e9, _heard=None)
+    app._stat_day = lambda: s.App._stat_day(app)
+    now = [0.0]
+    for _play in range(3):           # repeat one: the same song 3 times, 100 s each
+        for pos in range(100):
+            now[0] += 1
+            s.App._stat_tick(app, now[0], {"ok": True, "title": "Loop", "artist": "A"}, True, pos)
+    for pos in range(100, 160):      # playing on without a jump back is the same play
+        now[0] += 1
+        s.App._stat_tick(app, now[0], {"ok": True, "title": "Loop", "artist": "A"}, True, pos)
+    assert app._stat_day()["counts"] == {"Loop\tA": 3}, app._stat_day()["counts"]
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):

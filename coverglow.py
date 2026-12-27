@@ -2893,7 +2893,7 @@ class App:
         self._heard = None  # (track, seconds heard in a row); a restart doesn't count the same play again
         if self.history:
             h = self.history[0]
-            self._heard = (f'{h["title"]}\t{stat_artist(h)}', 30.0)
+            self._heard = (f'{h["title"]}\t{stat_artist(h)}', 30.0, None)
         self.hist_off = 0   # History list scroll offset
         self._hist_thumbs = {}
         self._toast_key = None       # last track a toast was shown for
@@ -3549,7 +3549,7 @@ class App:
             self._transition(change, dur=0.35)  # track change: transition from the old view to the new
         self.st = st
         playing = self._playing()
-        self._stat_tick(now, st, playing)
+        self._stat_tick(now, st, playing, self._position()[0])
         if st.get("ok") and self.cfg["list_tab"] == "lyrics" and self.cfg["show_queue"]:
             self.lyrics.request(st.get("title"), st.get("artist"), st.get("album"), st.get("end"))
         if self.cfg["list_tab"] == "lists" and self.cfg["show_queue"] and not self.mini:
@@ -3913,7 +3913,7 @@ class App:
         return self.stats["days"].setdefault(date.today().isoformat(),
                                              {"sec": 0.0, "plays": 0, "artists": {}})
 
-    def _stat_tick(self, now, st, playing):
+    def _stat_tick(self, now, st, playing, pos=None):
         prev, self._stat_t = self._stat_t, now
         if prev is None or not (playing and st.get("ok")):
             return
@@ -3933,9 +3933,11 @@ class App:
             if artist:
                 tr = d.setdefault("tracks", {})
                 tr[tkey] = tr.get(tkey, 0.0) + delta
-            key, sec = self._heard or (None, 0.0)
-            before = sec if key == tkey else 0.0
-            self._heard = (tkey, before + delta)
+            key, sec, last = self._heard or (None, 0.0, None)
+            # same song but back near the start (repeat one, or a rewind): a new play
+            again = pos is not None and last is not None and pos < last - 10
+            before = sec if key == tkey and not again else 0.0
+            self._heard = (tkey, before + delta, pos)
             if before < 30 <= before + delta:  # a play is 30 s, as in the imported history
                 d["plays"] += 1
                 if artist:
