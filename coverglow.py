@@ -2156,6 +2156,7 @@ def is_transient(e):
 
 
 NET = {"wire": 0, "body": 0, "n": 0}   # downloaded since the last report: as sent, unpacked, requests
+_net_lock = threading.Lock()           # covers download 4 at a time
 _net_t = [time.monotonic()]
 
 
@@ -2164,9 +2165,10 @@ def net_report(now):
     if now - _net_t[0] < 3600:
         return None
     _net_t[0] = now
-    line = (f'internet, last hour: {NET["wire"] / 1e6:.1f} MB ({NET["body"] / 1e6:.1f} MB unpacked), '
-            f'{NET["n"]} requests')
-    NET.update(wire=0, body=0, n=0)
+    with _net_lock:
+        line = (f'internet, last hour: {NET["wire"] / 1e6:.1f} MB ({NET["body"] / 1e6:.1f} MB unpacked), '
+                f'{NET["n"]} requests')
+        NET.update(wire=0, body=0, n=0)
     return line
 
 
@@ -2183,11 +2185,13 @@ def http_read(req, timeout=15, tries=2, idempotent=True):
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 body = r.read()
                 packed = r.headers.get("Content-Encoding") == "gzip"
-            NET["wire"] += len(body)
+            wire = len(body)
             if packed:
                 body = gzip.decompress(body)
-            NET["body"] += len(body)
-            NET["n"] += 1
+            with _net_lock:
+                NET["wire"] += wire
+                NET["body"] += len(body)
+                NET["n"] += 1
             return body
         except Exception as e:  # noqa: BLE001
             retry = is_transient(e)
@@ -2317,7 +2321,7 @@ class Lyrics:
 def poll_interval(playing, watching, fails):
     """Seconds between queue checks. Song changes and button presses check at once anyway, so
     the list is only polled often while it's on screen; after failures the wait doubles."""
-    base = 8 if playing and watching else 60
+    base = 8 if playing and watching else 30 if playing else 60   # 30: likes made elsewhere show
     return min(60, base * 2 ** fails)
 
 
@@ -2612,9 +2616,14 @@ class SpotifyWeb:
         path = cache_file("covers", url)
         try:
             self.thumbs[url] = Image.open(path).convert("RGB")
-            return
         except Exception:  # noqa: BLE001  not cached yet, or a broken file
             pass
+        else:
+            try:
+                os.utime(path)   # a read counts as use: cache_trim drops the oldest by mtime
+            except OSError:
+                pass
+            return
         try:
             data = http_read(url, timeout=10)
             self.thumbs[url] = Image.open(io.BytesIO(data)).convert("RGB")
@@ -2680,7 +2689,7 @@ class SpotifyWeb:
                 self.version += 1
 
         with ThreadPoolExecutor(max_workers=4) as ex:
-            list(ex.map(one, urls))
+            list(ex.map(one, dict.fromkeys(urls)))   # an album's songs share one cover
         cache_trim("covers", 400)
 
     def pop_queue(self, n):

@@ -764,7 +764,7 @@ def test_gzip_error_body_does_not_crash_like_check():
 
 def test_queue_is_checked_rarely_unless_shown():
     assert s.poll_interval(True, True, 0) == 8
-    assert s.poll_interval(True, False, 0) == 60
+    assert s.poll_interval(True, False, 0) == 30   # likes made in the Spotify app show within ~30 s
     assert s.poll_interval(False, True, 0) == 60
     assert s.poll_interval(True, True, 1) == 16
     assert s.poll_interval(True, True, 2) == 32
@@ -983,6 +983,39 @@ def test_no_lyrics_is_not_kept_on_disk():
     ly._fetch(("New", "A"), None, None)
     assert ly.state == "none"
     assert not os.path.exists(s.cache_file("lyrics", "New\tA"))   # lrclib may add them later
+
+
+def test_one_cover_is_downloaded_once_for_a_whole_album():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    calls, old = [], s.http_read
+
+    def slow(url, timeout=15, **k):   # slow enough that parallel downloads overlap
+        calls.append(url)
+        time.sleep(0.05)
+        return _png()
+    s.http_read = slow
+    try:
+        web = s.SpotifyWeb({})
+        web._load_thumbs(["https://i.scdn.co/album"] * 6)
+        assert len(calls) == 1, calls
+    finally:
+        s.http_read = old
+
+
+def test_a_cover_in_use_stays_in_the_cache():
+    s.CACHE_DIR = tempfile.mkdtemp()
+    old = s.http_read
+    s.http_read = lambda url, timeout=15, **k: _png()
+    try:
+        web = s.SpotifyWeb({})
+        web._thumb("https://i.scdn.co/fav")
+        path = s.cache_file("covers", "https://i.scdn.co/fav")
+        os.utime(path, (1000, 1000))   # written long ago
+        web.thumbs.clear()
+        web._thumb("https://i.scdn.co/fav")   # read from the cache
+        assert os.path.getmtime(path) > 1000, "a read must count as use for cache_trim"
+    finally:
+        s.http_read = old
 
 
 if __name__ == "__main__":
