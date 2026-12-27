@@ -130,6 +130,21 @@ def log(*a):
     print(time.strftime("%Y-%m-%d %H:%M:%S"), *a, file=sys.stderr, flush=True)
 
 
+_err_t = {}   # error report -> when it was last logged
+
+
+def log_error(*exc):
+    """Tk callback errors: the full report, but each one at most once a minute (a bug in the
+    redraw would otherwise write it every frame and fill the disk)."""
+    text = "".join(traceback.format_exception(*exc))
+    now = time.monotonic()
+    if now - _err_t.get(text, -1e9) > 60:
+        if len(_err_t) > 50:
+            _err_t.clear()
+        _err_t[text] = now
+        log(text)
+
+
 def save_json(path, data, **kw):
     save_text(path, json.dumps(data, **kw))
 
@@ -664,7 +679,7 @@ def import_spotify_history(paths):
         if not title or not artist or when is None or ms <= 0:
             continue  # podcast, audiobook, broken record
         # if account data + extended history are picked together the same play arrives twice
-        dup = (when.strftime("%Y-%m-%d %H:%M"), title, artist)
+        dup = (when.strftime("%Y-%m-%d %H:%M"), title, artist, ms)   # same play: same length in both
         if dup in seen:
             continue
         seen.add(dup)
@@ -2977,8 +2992,7 @@ class App:
             self.root.iconbitmap(default=os.path.join(os.path.dirname(BUNDLED_FONTS), "icon.ico"))
         except tk.TclError:
             pass
-        self.root.report_callback_exception = lambda *a: log(
-            "".join(traceback.format_exception(*a)))
+        self.root.report_callback_exception = log_error
         self.root.overrideredirect(True)
         self.root.configure(bg="black")
         self.root.geometry(f"{self.WMAX}x{self.HMAX}+-30000+-30000")
@@ -7348,7 +7362,7 @@ class SearchDialog(_Dialog):
 
         def wait():
             if th.is_alive():
-                self.top.after(120, wait)
+                self.top.after(120, wait_safe)
                 return
             if "err" in res:
                 log("search:", repr(res["err"]))
@@ -7356,7 +7370,12 @@ class SearchDialog(_Dialog):
                 return
             self._show(res["items"])
 
-        wait()
+        def wait_safe():
+            try:
+                wait()
+            except tk.TclError:  # window closed meanwhile
+                pass
+        wait_safe()
 
     def _show(self, items):
         from PIL import ImageTk
@@ -7410,7 +7429,7 @@ class SearchDialog(_Dialog):
 
         def wait():
             if th.is_alive():
-                self.top.after(120, wait)
+                self.top.after(120, wait_safe)
                 return
             code = res.get("code")
             if code is None:
@@ -7421,7 +7440,12 @@ class SearchDialog(_Dialog):
             else:
                 self.status.config(text=T("err_http", code=code))
 
-        wait()
+        def wait_safe():
+            try:
+                wait()
+            except tk.TclError:  # window closed meanwhile
+                pass
+        wait_safe()
 
 
 class AlarmDialog(_Dialog):
@@ -7512,7 +7536,11 @@ class RecapWindow(_Dialog):
                                          initialfile=f"spotify-{year}.png",
                                          filetypes=[("PNG", "*.png")])
         if p:
-            self.img.save(p)
+            try:
+                self.img.save(p)
+            except OSError as e:   # protected folder, full disk
+                self.status.config(text=str(e))
+                return
             self.status.config(text="✓ " + os.path.basename(p))
 
 
@@ -7857,6 +7885,8 @@ class HistoryDialog(_Dialog):
         self.app._spotify_search(key if kind == "artist" else key.replace("\t", " "))
 
     def close(self):
+        if self._job is not None:   # a search still due after typing
+            self.top.after_cancel(self._job)
         self.app._hidx = (None,)  # release the search index from memory (rebuilt if needed)
         super().close()
 

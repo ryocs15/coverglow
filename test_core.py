@@ -1032,6 +1032,71 @@ def test_a_song_on_repeat_counts_every_play():
     assert app._stat_day()["counts"] == {"Loop\tA": 3}, app._stat_day()["counts"]
 
 
+def test_the_same_error_is_logged_once_a_minute():
+    lines, old_log, old_mono, now = [], s.log, s.time.monotonic, [1000.0]
+    s.log = lambda *a: lines.append(a)
+    s.time.monotonic = lambda: now[0]
+    try:
+        def boom():
+            try:
+                1 / 0
+            except ZeroDivisionError as e:
+                return type(e), e, e.__traceback__
+        exc = boom()
+        s.log_error(*exc)
+        s.log_error(*exc)            # the redraw hits the same bug every frame
+        assert len(lines) == 1, lines
+        now[0] += 61
+        s.log_error(*exc)            # still there a minute later: said again
+        try:
+            [][1]
+        except IndexError as e:
+            s.log_error(type(e), e, e.__traceback__)   # a different error is always logged
+        assert len(lines) == 3, lines
+    finally:
+        s.log, s.time.monotonic = old_log, old_mono
+
+
+def test_closing_history_cancels_its_pending_search():
+    cancelled = []
+    dlg = object.__new__(s.HistoryDialog)
+    dlg.app = SimpleNamespace(_hidx=None)
+    dlg.top = SimpleNamespace(after_cancel=cancelled.append, destroy=lambda: None)
+    dlg._job = "after#7"
+    dlg.close()
+    assert cancelled == ["after#7"]
+
+
+def test_a_failed_recap_save_says_so():
+    import tkinter.filedialog as fd
+    texts, old = [], fd.asksaveasfilename
+
+    def denied(path):
+        raise PermissionError(13, "Access is denied")
+    w = object.__new__(s.RecapWindow)
+    w.top = None
+    w.img = SimpleNamespace(save=denied)
+    w.status = SimpleNamespace(config=lambda text: texts.append(text))
+    fd.asksaveasfilename = lambda **k: "C:/Program Files/spotify-2026.png"
+    try:
+        s.RecapWindow._save(w, 2026)
+    finally:
+        fd.asksaveasfilename = old
+    assert texts and "denied" in texts[-1], texts
+
+
+def test_two_plays_in_the_same_minute_are_both_imported():
+    d = tempfile.mkdtemp()
+    ext = [{"ts": "2025-06-01T12:00:10Z", "ms_played": 8000,      # skipped after 8 s...
+            "master_metadata_track_name": "Song", "master_metadata_album_artist_name": "Artist"},
+           {"ts": "2025-06-01T12:00:50Z", "ms_played": 40000,     # ...then played again
+            "master_metadata_track_name": "Song", "master_metadata_album_artist_name": "Artist"}]
+    p = os.path.join(d, "a.json")
+    json.dump(ext, open(p, "w", encoding="utf-8"))
+    s.STATS_IMPORT_PATH = os.path.join(d, "stats_import.json")
+    assert s.import_spotify_history([p])["n"] == 2
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
