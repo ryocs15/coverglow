@@ -75,6 +75,10 @@ struct World {
     cursor: (i32, i32),
     mouse_down: bool,
     menu_lost_focus: bool,
+    /// The folder it is installed in; None: a dev build.
+    installed: Option<std::path::PathBuf>,
+    /// Does it start with Windows?
+    startup: bool,
     on_top: Option<bool>,
     monitors: Vec<Monitor>,
 }
@@ -172,6 +176,15 @@ impl Desktop for Fake {
     }
     fn answer(&mut self) -> Option<Answer> {
         self.0.borrow_mut().answer.take()
+    }
+    fn installed(&self) -> Option<std::path::PathBuf> {
+        self.0.borrow().installed.clone()
+    }
+    fn startup(&self) -> bool {
+        self.0.borrow().startup
+    }
+    fn set_startup(&mut self, on: bool) {
+        self.0.borrow_mut().startup = on;
     }
     fn menu_has_focus(&self) -> bool {
         !self.0.borrow().menu_lost_focus
@@ -2413,4 +2426,88 @@ fn settings_that_could_not_be_saved_are_saved_later() {
     change(&t, 2);
     t.app.quit(t.now);
     assert_eq!(read_json(&path).unwrap()["test"], json!(2));
+}
+
+// ---- updates
+
+const LATEST: &str = "releases/latest";
+
+/// A release of this version; its installer is the text "installer".
+fn release(tag: &str) -> Value {
+    let url = format!("{}{tag}/CoverglowSetup.exe", coverglow::update::UPDATE_PREFIX);
+    let digest = "sha256:9c0d294c05fc1d88d698034609bb81c0c69196327594e4c69d2915c80fd9850c";
+    json!({"tag_name": tag, "assets": [{"name": "CoverglowSetup.exe", "size": 9, "digest": digest, "browser_download_url": url}]})
+}
+
+/// The installed app; GitHub's answers can be changed.
+fn installed(http: Arc<FakeHttp>) -> Test {
+    let t = start_online(tempfile::tempdir().unwrap(), json!({}), song("S", true), http);
+    t.set().installed = Some(r"C:\Apps\Coverglow".into());
+    t
+}
+
+const ROW: &str = "Update to v99.0.0";
+
+#[test]
+fn an_update_shows_in_the_menu() {
+    let mut t = installed(FakeHttp::new(|_| http::ok(release("v99.0.0"))));
+    t.open_menu();
+    t.wait("the_open_menu_gets_the_row", |t| t.app.menu_row(ROW).is_some());
+    let drawn = t.w().menu.as_ref().unwrap().drawn;
+    let (update, close) = (t.app.menu_row(ROW).unwrap(), t.app.menu_row("Close").unwrap());
+    assert!(update.1 < close.1);
+    t.pass(1.0);
+    assert_eq!(t.w().menu.as_ref().unwrap().drawn, drawn, "drawn once");
+}
+
+#[test]
+fn it_looks_again_after_six_hours() {
+    let tags = Arc::new(std::sync::Mutex::new(vec!["v1.0.0", "v99.0.0"]));
+    let http = FakeHttp::new(move |_| http::ok(release(tags.lock().unwrap().pop().unwrap())));
+    let mut t = installed(http.clone());
+    t.open_menu();
+    t.wait("the update", |t| t.app.menu_row(ROW).is_some());
+    t.app.config().set("fps", json!(30));
+    t.now += 6.0 * 3600.0 - 10.0;
+    t.pass(1.0);
+    assert_eq!(http.count(LATEST), 1);
+    t.pass(10.0);
+    t.wait("the second look", |_| http.count(LATEST) == 2);
+    t.wait("an_update_that_was_withdrawn_goes_away", |t| t.app.menu_row(ROW).is_none());
+}
+
+#[test]
+fn no_internet_no_message() {
+    let http = no_internet();
+    let mut t = installed(http.clone());
+    t.wait("the look", |_| http.count(LATEST) > 0);
+    t.pass(3.0);
+    t.open_menu();
+    assert!(t.app.menu_row(ROW).is_none() && t.app.last_message().is_empty());
+    assert!(http.count(LATEST) <= 2, "one look, and once more after a dropped connection");
+}
+
+#[test]
+fn a_dev_build_never_looks() {
+    let http = FakeHttp::new(|_| http::ok(release("v99.0.0")));
+    let mut t = start_online(tempfile::tempdir().unwrap(), json!({}), song("S", true), http.clone());
+    t.pass(5.0);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(http.count(LATEST), 0);
+    // nor may it start with Windows
+    t.open_menu();
+    t.choose(&en("mn_widget"));
+    assert_eq!(t.app.menu_row(&en("m_startup")), None); // greyed out
+}
+
+#[test]
+fn start_with_windows_can_be_switched() {
+    let mut t = installed(no_internet());
+    t.open_menu();
+    t.choose(&en("mn_widget"));
+    for on in [true, false] {
+        t.choose(&en("m_startup"));
+        assert_eq!((t.w().startup, t.cfg("startup")), (on, json!(on)));
+        assert_eq!(read_json(&t.dir.path().join("config.json")).unwrap()["startup"], on);
+    }
 }

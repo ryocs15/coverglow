@@ -1,7 +1,7 @@
 //! The real desktop behind the app: its window, Spotify, the volume mixer and the wallpaper.
 
 use super::desktop::{self, Monitor, Rect, Wallpaper};
-use super::{clipboard, hotkeys, spotify};
+use super::{clipboard, hotkeys, spotify, startup};
 use super::ask::{self, Answer, Ask};
 use super::dialog::DialogWindow;
 use crate::job::Job;
@@ -16,7 +16,7 @@ use crate::picture::write_png;
 use crate::player::TrackState;
 use crate::sound::Clock;
 use crate::volume::{AppVolume, CoreAudio};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::HWND;
 use windows::core::Result;
@@ -297,6 +297,23 @@ impl Desktop for Host {
         let answer = self.question.as_ref()?.take()?;
         self.question = None;
         Some(answer.unwrap_or(Answer::No))
+    }
+
+    fn installed(&self) -> Option<PathBuf> {
+        let exe = std::env::current_exe().ok().filter(|_| cfg!(feature = "real-data"))?;
+        exe.parent().map(Path::to_path_buf)
+    }
+
+    fn startup(&self) -> bool {
+        startup::read(startup::RUN_KEY, "Coverglow").is_some()
+    }
+
+    fn set_startup(&mut self, on: bool) {
+        if cfg!(feature = "real-data")
+            && let Ok(exe) = std::env::current_exe()
+        {
+            startup::set(startup::RUN_KEY, on, &format!("\"{}\"", exe.display()));
+        }
     }
 
     fn menu_has_focus(&self) -> bool {

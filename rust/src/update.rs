@@ -1,6 +1,8 @@
-//! Picking an update from GitHub's "latest release" answer and the installer's command line.
+//! Finding a newer release on GitHub, and the installer's command line.
 
+use crate::net::{Http, NetError, Request, read};
 use serde_json::Value;
+use std::time::Duration;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const UPDATE_PREFIX: &str = "https://github.com/ryocs15/coverglow/releases/download/";
@@ -35,6 +37,15 @@ pub fn pick_update(release: &Value, current: &str) -> Option<Update> {
         size: asset["size"].as_u64().unwrap_or(0),
         sha256: asset["digest"].as_str()?.strip_prefix("sha256:")?.to_lowercase(),
     })
+}
+
+/// The newer release's installer, if there is one.
+pub fn latest_release(http: &dyn Http) -> Result<Option<Update>, NetError> {
+    let mut r = Request::get("https://api.github.com/repos/ryocs15/coverglow/releases/latest".into());
+    r.headers.push(("Accept", "application/vnd.github+json".into()));
+    r.timeout = Duration::from_secs(10);
+    let release = serde_json::from_slice(&read(http, &r)?).map_err(|e| NetError::Other(e.to_string()))?;
+    Ok(pick_update(&release, APP_VERSION))
 }
 
 /// Silent install over this copy: same folder, same scope (per-user installs live under

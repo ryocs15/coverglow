@@ -6,6 +6,7 @@ mod import;
 mod list;
 mod menu;
 mod toast;
+mod update;
 
 use crate::config::Config;
 use crate::draw::image::{Rgb, Rgba};
@@ -35,6 +36,7 @@ use crate::win::desktop::{Monitor, Rect, keep_visible, monitor_at};
 use crate::win::spotify::search_links;
 use crate::win::window::Event;
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 
@@ -104,6 +106,12 @@ pub trait Desktop {
     /// Is this part of the screen behind the window in front?
     fn covered(&self, area: Rect) -> bool;
     // the rest
+    /// The folder this app is installed in. None: a dev build, which never updates itself and
+    /// never starts with Windows.
+    fn installed(&self) -> Option<PathBuf>;
+    fn startup(&self) -> bool;
+    /// Start with Windows, or don't.
+    fn set_startup(&mut self, on: bool);
     /// Seconds since 1970.
     fn utc(&self) -> f64;
     /// Local time.
@@ -235,6 +243,7 @@ pub struct App<D> {
     dialogs: Vec<dialog::Open>,
     asked: Option<dialog::Asked>,
     import: Option<import::Import>,
+    updates: update::Updates,
     /// Programs with sound when the menu's page about them was drawn.
     sounding: Vec<String>,
 
@@ -330,6 +339,7 @@ impl<D: Desktop> App<D> {
         widget.set_cover(cover.and_then(|c| decode(&c)));
         let mut app = App {
             stats: LiveStats::load(&paths.stats),
+            updates: update::Updates::new(http.clone()),
             lists: list::Lists::new(&paths, &cfg, http),
             account: account::Account::new(now),
             login: Settings::default(),
@@ -531,6 +541,7 @@ impl<D: Desktop> App<D> {
         self.follow_login(now);
         self.follow_question(now);
         self.follow_import(now);
+        self.follow_update(now);
         self.remember_last_year(now, playing);
         self.follow_volume(now, playing);
 

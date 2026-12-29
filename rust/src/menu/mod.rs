@@ -58,6 +58,8 @@ pub enum Action {
     ShareLink,
     ShareCard,
     OpenSpotify,
+    /// Install the newer version.
+    Update,
     Quit,
 }
 
@@ -107,6 +109,8 @@ pub struct MenuState<'a> {
     pub apps: Vec<String>,
     /// Does it start with Windows? None: this build must not.
     pub startup: Option<bool>,
+    /// The newer version that can be installed.
+    pub update: Option<&'a str>,
     /// Logged in to Spotify.
     pub connected: bool,
     pub devices: Devices,
@@ -268,7 +272,7 @@ fn main_page(s: &MenuState) -> Vec<Row> {
     let duck = if s.on("duck") { format!("%{}", s.number("duck_level")) } else { s.t("off") };
     let language = if s.lang == Lang::Tr { "Türkçe" } else { "English" };
     let nothing = String::new;
-    vec![
+    let mut page = vec![
         Row::Quick(vec![
             quick(icon::SEARCH, "q_search", false, Action::Search),
             quick(icon::MINI, "q_mini", s.mini, Action::Mini),
@@ -291,14 +295,13 @@ fn main_page(s: &MenuState) -> Vec<Row> {
         s.page(icon::PERSON, "mn_account", s.t(if s.connected { "acc_on" } else { "acc_off" }), Page::Account),
         s.page(icon::GLOBE, "mn_language", language.into(), Page::Language),
         Row::Line,
-        Row::Item {
-            icon: Some(icon::CLOSE),
-            label: s.t("m_close"),
-            value: format!("v{APP_VERSION}"),
-            tail: Tail::None,
-            action: Some(Action::Quit),
-        },
-    ]
+    ];
+    let last = |icon, label, value, action| Row::Item { icon: Some(icon), label, value, tail: Tail::None, action: Some(action) };
+    if let Some(tag) = s.update {
+        page.push(last(icon::IMPORT, t_in(s.lang, "upd_new", &[("v", tag)]), nothing(), Action::Update));
+    }
+    page.push(last(icon::CLOSE, s.t("m_close"), format!("v{APP_VERSION}"), Action::Quit));
+    page
 }
 
 fn look_page(s: &MenuState) -> Vec<Row> {

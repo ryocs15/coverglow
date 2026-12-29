@@ -1,4 +1,9 @@
+#[path = "common/http.rs"]
+mod http;
+
+use coverglow::net::Request;
 use coverglow::update::*;
+use http::FakeHttp;
 use serde_json::{Value, json};
 
 fn asset() -> Value {
@@ -53,4 +58,23 @@ fn silent_install_keeps_the_folder_and_scope() {
     assert!(has(&all, "/ALLUSERS") && has(&all, &format!("/DIR={shared}")));
     assert!(all[0] == "setup.exe" && has(&all, "/VERYSILENT") && has(&all, "/RELAUNCH=1"));
     assert!(has(&installer_args("setup.exe", r"C:\Coverglow", None), "/ALLUSERS")); // no LOCALAPPDATA
+}
+
+#[test]
+fn the_latest_release_is_asked_for() {
+    let net = FakeHttp::new(|r: &Request| {
+        assert_eq!(r.url, "https://api.github.com/repos/ryocs15/coverglow/releases/latest");
+        assert!(r.headers.contains(&("Accept", "application/vnd.github+json".into())));
+        http::ok(json!({"tag_name": "v99.0.0", "draft": false, "assets": [asset()]}))
+    });
+    assert_eq!(latest_release(&*net).unwrap().unwrap().tag, "v99.0.0");
+}
+
+#[test]
+fn an_odd_answer_is_no_update() {
+    for odd in ["[]", "7", "null", "", "<html>", r#"{"tag_name": "v99.0.0", "assets": null}"#, r#"{"tag_name": 99, "assets": []}"#] {
+        let net = FakeHttp::new(|_| Ok(odd.into()));
+        assert!(!matches!(latest_release(&*net), Ok(Some(_))), "{odd}");
+    }
+    assert!(latest_release(&*FakeHttp::new(|_| http::status(403))).is_err());
 }

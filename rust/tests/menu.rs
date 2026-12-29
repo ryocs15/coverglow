@@ -44,7 +44,7 @@ fn device(d: &Value) -> Device {
     Device { id: text("id"), name: text("name"), kind: text("type"), active: d["active"] == true }
 }
 
-fn state<'a>(c: &Value, cfg: &'a Config) -> MenuState<'a> {
+fn state<'a>(c: &'a Value, cfg: &'a Config) -> MenuState<'a> {
     MenuState {
         cfg,
         lang: if c["look"]["lang"] == "tr" { Lang::Tr } else { Lang::En },
@@ -52,7 +52,8 @@ fn state<'a>(c: &Value, cfg: &'a Config) -> MenuState<'a> {
         sleep_min: c["sleep"].as_u64().map(|v| v as u32),
         sleep_choice: c["choice"].as_u64().unwrap() as u32,
         apps: ["discord.exe", "game.exe", "zoom.exe"].map(String::from).to_vec(),
-        startup: None,
+        startup: c["startup"].as_bool(),
+        update: c["update"].as_str(),
         connected: c["connected"] == true,
         imported: c["imported"] == true,
         devices: match &c["devices"] {

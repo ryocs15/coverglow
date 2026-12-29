@@ -89,7 +89,8 @@ impl<D: Desktop> App<D> {
             sleep_min: self.sound.sleep_minutes(now),
             sleep_choice: self.sound.sleep_choice(),
             apps,
-            startup: None,
+            startup: self.d.installed().map(|_| self.d.startup()),
+            update: self.updates.found.as_ref().map(|u| u.tag.as_str()),
             connected: self.lists.web.session().connected(),
             devices: self.lists.web.devices(),
             imported: !self.lists.imported.is_empty(),
@@ -309,7 +310,12 @@ impl<D: Desktop> App<D> {
                 self.show_song_toast(&song, None, now);
             }
             Action::Disconnect => self.lists.web.disconnect(),
-            Action::Startup(_) => {}
+            Action::Startup(on) => {
+                self.cfg.set("startup", on.into());
+                self.cfg.save();
+                self.d.set_startup(on);
+            }
+            Action::Update => return self.close_menu(),
         }
         self.render(now);
         self.draw_menu(now);

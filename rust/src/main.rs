@@ -1,6 +1,6 @@
 #![windows_subsystem = "windows"] // no console window
 
-use coverglow::app::App;
+use coverglow::app::{App, Desktop};
 use coverglow::config::Config;
 use coverglow::lang::{Lang, default_lang};
 use coverglow::log::{self, monotonic};
@@ -10,6 +10,7 @@ use coverglow::paths::{AppPaths, MUTEX_NAME};
 use coverglow::update::APP_VERSION;
 use coverglow::win::desktop::prepare_dpi;
 use coverglow::win::host::{Host, run};
+use coverglow::win::startup;
 use std::sync::Arc;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::Media::timeBeginPeriod;
@@ -56,18 +57,9 @@ fn main() {
     };
     let config_path = paths.config.clone();
     let mut app = App::new(paths, cfg, host, Arc::new(Net::new()), dpi, monotonic());
-    refresh_startup(app.config(), &config_path);
-    run(&mut app);
-}
-
-/// The entry for starting with Windows holds the exe's path, which may have changed. Only in the
-/// real app: dev builds must not start with Windows.
-fn refresh_startup(cfg: &Config, path: &std::path::Path) {
-    use coverglow::win::startup;
-    if cfg!(feature = "real-data")
-        && startup::wanted(cfg, path)
-        && let Ok(exe) = std::env::current_exe()
-    {
-        startup::set(startup::RUN_KEY, true, &format!("\"{}\"", exe.display()));
+    // the entry for starting with Windows holds the exe's path, which may have changed
+    if startup::wanted(app.config(), &config_path) {
+        app.host().set_startup(true);
     }
+    run(&mut app);
 }
