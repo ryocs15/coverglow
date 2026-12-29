@@ -118,12 +118,14 @@ pub fn window_size(dpi: f64) -> (usize, usize) {
 
 /// Settings of a first start. Later stages use the ones nothing here reads yet.
 fn set_defaults(cfg: &Config) {
+    // a dev build runs next to the real app: only one may lower the volume or take the keys
+    let alone = cfg!(feature = "real-data");
     let defaults = json!({
         "scale": 0.85, "queue_rows": 3, "mode": "desktop", "theme": "system", "opacity": 100, "wave": true,
         "show_queue": true, "queue_collapsed": false, "locked": false, "hover_opaque": true,
-        "idle_opacity": 60, "mini": false, "hotkeys": true, "notify": true, "toast_pos": "br",
+        "idle_opacity": 60, "mini": false, "hotkeys": alone, "notify": true, "toast_pos": "br",
         "toast_secs": 3.5, "toast_open": true, "list_tab": "queue", "accent": "auto", "bg": "solid",
-        "fps": 60, "ui": "material", "memory": true, "startup": true, "react": true, "duck": true,
+        "fps": 60, "ui": "material", "memory": true, "startup": true, "react": true, "duck": alone,
         "osd": true, "duck_apps": ["discord.exe"], "duck_level": 30, "lyrics_off": {},
         "alarm": {"on": false, "time": "08:00"}, "stats_period": "7", "stats_list": "artists",
         "lang": if default_lang() == Lang::Tr { "tr" } else { "en" },

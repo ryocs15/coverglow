@@ -358,7 +358,10 @@ fn defaults_match_python() {
     let paths = AppPaths::in_dir(dir.path());
     let app = App::new(paths.clone(), Config::load(&paths.config), Fake::default(), 1.0, 0.0);
     for (key, value) in want.as_object().unwrap() {
-        assert_eq!(app.config().get(key).as_ref(), Some(value), "{key}");
+        // a dev build runs next to the real app: these would get in its way
+        let off = !cfg!(feature = "real-data") && ["hotkeys", "duck"].contains(&key.as_str());
+        let want = if off { &json!(false) } else { value };
+        assert_eq!(app.config().get(key).as_ref(), Some(want), "{key}");
     }
     assert!(["tr", "en"].contains(&app.config().get("lang").unwrap().as_str().unwrap()));
 }
@@ -1217,4 +1220,16 @@ fn the_alarm_window_sets_the_time() {
     assert_eq!((t.cfg("alarm"), t.w().dialog), (json!({"on": true, "time": "08:00"}), false));
     t.pass(1.0);
     assert_eq!(t.w().commands, [Command::Play]); // it is 08:00
+}
+
+#[test]
+fn a_clicked_toast_goes_at_once() {
+    let mut t = start(json!({}), song("First", true));
+    t.pass(1.0);
+    t.next_song("Second");
+    t.pass(1.0);
+    t.toast_event(100);
+    t.pass(0.1);
+    let alpha = t.w().toast.as_ref().unwrap().alpha;
+    assert!(alpha < 120, "{alpha}"); // it does not wait for the next look at the mouse
 }

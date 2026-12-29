@@ -906,6 +906,8 @@ def sound(px):
             if rnd.random() < 0.03:
                 talking = not talking
             vol.talk = rnd.uniform(0.02, 0.6) if talking else rnd.uniform(0, 0.01)
+            if run % 2 and minute[0] < 481:
+                vol.talk = 0.0   # the alarm while lowered: Rust goes to the real volume, Python to the lowered one
             if rnd.random() < 0.01:
                 playing = not playing
             if run == 3 and i == 300:

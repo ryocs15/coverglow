@@ -188,3 +188,92 @@ fn the_alarm_rings_once_a_day() {
     assert!(!ring(at("08:01", 5), 120.0));
     assert!(ring(at("08:00", 6), 86460.0));
 }
+
+const GONE: Playback = Playback { ok: false, playing: false, shown_playing: false };
+
+/// Spotify closes for a while, then it is there again as Windows left it.
+fn closes_and_comes_back(sound: &mut Sound, s: &mut Fake, cfg: &Config, now: f64) {
+    (s.there, s.talk) = (false, 0.0);
+    for i in 0..20 {
+        sound.tick(now + i as f64 * 0.4, &noon(), GONE, cfg, s);
+    }
+    assert_eq!(cfg.get("vol_restore"), Some(json!(0.8)), "still known on the disk");
+    s.there = true;
+    for after in [60.0, 62.0] {
+        sound.tick(now + after, &noon(), Playback { playing: false, shown_playing: false, ..ON }, cfg, s);
+    }
+    assert_eq!((s.v, cfg.get("vol_restore")), (0.8, None));
+}
+
+#[test]
+fn spotify_closing_while_lowered_keeps_the_real_volume() {
+    // while someone talks, and on the way back up
+    for rising in [false, true] {
+        let (cfg, mut s) = (duck(), speaker(0.8, 0.5));
+        let mut sound = Sound::new(&cfg);
+        sound.tick(100.0, &noon(), ON, &cfg, &mut s);
+        if rising {
+            s.talk = 0.0;
+            sound.tick(101.3, &noon(), ON, &cfg, &mut s);
+        }
+        closes_and_comes_back(&mut sound, &mut s, &cfg, 101.4);
+    }
+    // during the sleep timer's fade (left alone, or switched off then), and right after its pause
+    for (until, cancel) in [(50.0f64, false), (50.0, true), (60.1, false)] {
+        let (cfg, mut s) = (duck(), speaker(0.8, 0.0));
+        let mut sound = Sound::new(&cfg);
+        sound.set_sleep(1.0, 0.0, &cfg, &mut s);
+        for now in [45.0, until.min(55.0), until] {
+            sound.tick(now, &noon(), ON, &cfg, &mut s);
+        }
+        assert!(s.v < 0.5);
+        if cancel {
+            s.there = false;
+            sound.set_sleep(0.0, until, &cfg, &mut s);
+        }
+        closes_and_comes_back(&mut sound, &mut s, &cfg, until + 0.1);
+    }
+    // during the alarm's minute
+    let (cfg, mut s) = (config(json!({"alarm": {"on": true, "time": "12:00"}})), speaker(0.8, 0.0));
+    let mut sound = Sound::new(&cfg);
+    sound.tick(0.0, &noon(), ON, &cfg, &mut s);
+    sound.tick(20.0, &noon(), ON, &cfg, &mut s);
+    closes_and_comes_back(&mut sound, &mut s, &cfg, 55.0);
+}
+
+#[test]
+fn the_alarm_while_lowered_rises_to_the_real_volume() {
+    let (cfg, mut s) = (duck(), speaker(0.8, 0.5));
+    let mut sound = Sound::new(&cfg);
+    sound.tick(0.0, &noon(), ON, &cfg, &mut s);
+    cfg.set("alarm", json!({"on": true, "time": "12:00"}));
+    sound.tick(1.0, &noon(), ON, &cfg, &mut s);
+    assert_eq!(cfg.get("vol_restore"), Some(json!(0.8)));
+    s.talk = 0.0;
+    sound.tick(61.0, &noon(), ON, &cfg, &mut s);
+    assert_eq!((s.v, cfg.get("vol_restore")), (0.8, None));
+}
+
+#[test]
+fn the_real_volume_is_saved_before_it_is_lowered() {
+    struct Watch<'a>(Fake, &'a Config);
+    impl Speaker for Watch<'_> {
+        fn volume(&mut self) -> Option<f64> {
+            self.0.volume()
+        }
+        fn set_volume(&mut self, v: f64) {
+            assert_eq!(self.1.get("vol_restore"), Some(json!(0.8)));
+            self.0.set_volume(v);
+        }
+        fn peak(&mut self, names: &[&str]) -> f64 {
+            self.0.peak(names)
+        }
+        fn play(&mut self) {}
+        fn pause(&mut self) {}
+        fn open_spotify(&mut self) {}
+    }
+    let cfg = duck();
+    Sound::new(&cfg).tick(0.0, &noon(), ON, &cfg, &mut Watch(speaker(0.8, 0.5), &cfg));
+    let cfg = config(json!({"alarm": {"on": true, "time": "12:00"}}));
+    Sound::new(&cfg).tick(0.0, &noon(), ON, &cfg, &mut Watch(speaker(0.8, 0.0), &cfg));
+}

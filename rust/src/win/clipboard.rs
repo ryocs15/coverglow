@@ -2,6 +2,7 @@
 
 use crate::draw::image::Rgb;
 use crate::share::clipboard_picture;
+use std::time::Duration;
 use windows::Win32::Foundation::{GlobalFree, HANDLE};
 use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
 use windows::Win32::System::Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock};
@@ -29,7 +30,9 @@ fn put(kind: u32, bytes: &[u8]) -> Result<()> {
             std::ptr::copy_nonoverlapping(bytes.as_ptr(), to, bytes.len());
         }
         let _ = GlobalUnlock(memory);
-        let done = OpenClipboard(None).and_then(|()| {
+        // another program may be using it for a moment
+        let open = || OpenClipboard(None).inspect_err(|_| std::thread::sleep(Duration::from_millis(10)));
+        let done = open().or_else(|_| open()).or_else(|_| open()).or_else(|_| open()).and_then(|()| {
             let done = EmptyClipboard().and_then(|()| SetClipboardData(kind, Some(HANDLE(memory.0))));
             let _ = CloseClipboard();
             done

@@ -50,7 +50,7 @@ struct Alarm {
 
 #[derive(Default)]
 pub struct Sound {
-    /// Left low by a run that was killed: put this back.
+    /// Left low because the app was killed or Spotify closed: put this back when Spotify is there.
     left: Option<f64>,
     duck: Option<Duck>,
     rise: Option<Rise>,
@@ -103,11 +103,10 @@ impl Sound {
     /// One tick. Returns whether the alarm went off just now.
     pub fn tick(&mut self, now: f64, clock: &Clock, p: Playback, cfg: &Config, s: &mut impl Speaker) -> bool {
         if let Some((_, v)) = self.after_sleep.take_if(|(due, _)| *due <= now) {
-            s.set_volume(v);
-            mark(cfg, None);
+            self.give_back(v, cfg, s);
         }
         if let Some(v) = self.left.filter(|_| p.ok && s.volume().is_some()) {
-            log("restoring Spotify volume left low by the last run");
+            log("restoring the Spotify volume that was left low");
             s.set_volume(v);
             self.left = None;
             mark(cfg, None);
@@ -116,6 +115,16 @@ impl Sound {
         let rings = self.tick_alarm(now, clock, p, cfg, s);
         self.tick_sleep(now, p, cfg, s);
         rings
+    }
+
+    /// Back to the user's volume; if Spotify has just closed, as soon as it is there again.
+    fn give_back(&mut self, v: f64, cfg: &Config, s: &mut impl Speaker) {
+        if s.volume().is_some() {
+            s.set_volume(v);
+            mark(cfg, None);
+        } else {
+            self.left = Some(v);
+        }
     }
 
     /// The user changed the volume: what was remembered no longer counts.
@@ -140,11 +149,12 @@ impl Sound {
             return;
         }
         if let Some(r) = &self.rise {
-            let t = ((now - r.since) / 0.8).min(1.0);
-            s.set_volume(r.from + (r.to - r.from) * t);
+            let (t, to) = ((now - r.since) / 0.8, r.to);
             if t >= 1.0 {
                 self.rise = None;
-                mark(cfg, None);
+                self.give_back(to, cfg, s);
+            } else {
+                s.set_volume(r.from + (to - r.from) * t);
             }
         }
         let apps = cfg.get("duck_apps").unwrap_or_default();
@@ -161,8 +171,8 @@ impl Sound {
                     self.rise = None;
                     let low = v * cfg.get("duck_level").and_then(|l| l.as_f64()).unwrap_or(30.0) / 100.0;
                     self.duck = Some(Duck { before: Some(v), low, last_heard: now });
-                    s.set_volume(low);
                     mark(cfg, Some(v));
+                    s.set_volume(low);
                 }
             }
             _ => {}
@@ -174,6 +184,7 @@ impl Sound {
         // only louder means the user changed it; softer (e.g. Discord's own lowering) still goes back
         match (s.volume(), d.before) {
             (Some(from), Some(to)) if from < d.low + 0.03 => self.rise = Some(Rise { from, to, since: now }),
+            (None, Some(to)) => self.left = Some(to), // Spotify has closed
             _ => mark(cfg, None),
         }
     }
@@ -183,8 +194,7 @@ impl Sound {
     /// 0 switches it off.
     pub fn set_sleep(&mut self, minutes: f64, now: f64, cfg: &Config, s: &mut impl Speaker) {
         if let Some(v) = self.sleep_fade.take() {
-            s.set_volume(v);
-            mark(cfg, None);
+            self.give_back(v, cfg, s);
         }
         self.sleep_end = (minutes > 0.0).then_some(now + minutes * 60.0);
         self.sleep_choice = minutes as u32;
@@ -245,21 +255,25 @@ impl Sound {
         let Some(a) = &mut self.alarm else { return due };
         if let Some((since, to)) = a.rising {
             // louder over a minute
-            let t = ((now - since) / 60.0).min(1.0);
-            s.set_volume(0.02 + (to - 0.02) * t);
+            let t = (now - since) / 60.0;
             if t >= 1.0 {
                 self.alarm = None;
-                mark(cfg, None);
+                self.give_back(to, cfg, s);
+            } else {
+                s.set_volume(0.02 + (to - 0.02) * t);
             }
         } else if now > a.give_up {
             self.alarm = None;
         } else if p.ok
             && let Some(v) = s.volume()
         {
+            // lowered for talk right now: the user's volume is the one before that
+            let v = marked(cfg).unwrap_or(v);
             let to = if v > 0.1 { v } else { 0.6 };
             a.rising = Some((now, to));
-            s.set_volume(0.02);
+            (self.duck, self.rise) = (None, None);
             mark(cfg, Some(to));
+            s.set_volume(0.02);
             if !p.playing {
                 s.play();
             }

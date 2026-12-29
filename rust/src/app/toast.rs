@@ -159,7 +159,7 @@ impl<D: Desktop> App<D> {
             self.d.place_toast((t.at.0, t.at.1 + t.offset as i32));
         }
         self.d.set_alpha(Pane::Toast, t.alpha);
-        let due = t.due.take().unwrap_or(now);
+        let due = t.due.take().unwrap_or(now).min(now); // it may be the next look at the mouse
         if t.alpha != t.target {
             t.due = Some(next_due(due, now, ms));
         } else if t.target > 0 {
