@@ -1,6 +1,7 @@
 //! Text masks from FreeType, laid out glyph by glyph as Pillow does without Raqm
 //! (_imagingft.c: text_layout_fallback, bounding_box_and_anchors, font_render_impl).
 
+use std::collections::HashMap;
 use std::ffi::{c_int, c_uint, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
@@ -83,6 +84,8 @@ pub struct Run {
 pub struct Face {
     face: *mut c_void,
     metrics: Metrics,
+    /// Glyph index and advance per character (and colour mode): loading a glyph is slow.
+    glyphs: HashMap<(char, bool), (u32, i32)>,
 }
 
 // SAFETY: a face has no thread affinity; &mut self keeps it to one thread at a time.
@@ -103,7 +106,7 @@ impl Face {
         let (mut face, mut metrics) = (ptr::null_mut(), Metrics::default());
         // SAFETY: wide is a null-terminated path; face and metrics are valid places for results.
         let ok = !lib.0.is_null() && unsafe { cg_open(lib.0, wide.as_ptr(), px, &mut face, &mut metrics) } == 0;
-        ok.then(|| Face { face, metrics }) // not then_some: dropping a Face takes the lock
+        ok.then(|| Face { face, metrics, glyphs: HashMap::new() }) // not then_some: dropping a Face takes the lock
     }
 
     pub fn ascent(&self) -> i32 {
@@ -147,8 +150,15 @@ impl Face {
     fn layout(&mut self, text: &str, color: bool) -> Vec<(u32, i32)> {
         let mut out: Vec<(u32, i32)> = Vec::new();
         for c in text.chars() {
-            let index = self.index(c);
-            let advance = self.glyph(index, color, false).map_or(0, |g| g.advance);
+            let (index, advance) = match self.glyphs.get(&(c, color)) {
+                Some(known) => *known,
+                None => {
+                    let index = self.index(c);
+                    let advance = self.glyph(index, color, false).map_or(0, |g| g.advance);
+                    self.glyphs.insert((c, color), (index, advance));
+                    (index, advance)
+                }
+            };
             if let Some(last) = out.last_mut().filter(|l| self.metrics.kerning != 0 && l.0 != 0 && index != 0) {
                 // Pillow adds whole pixels to a 26.6 number here, so kerning is next to nothing;
                 // kept, or every line would get another width
@@ -163,6 +173,13 @@ impl Face {
     /// Width in pixels, fractions included.
     pub fn length(&mut self, text: &str, color: bool) -> f64 {
         self.layout(text, color).iter().map(|g| g.1).sum::<i32>() as f64 / 64.0
+    }
+
+    /// From the middle of the text (half its width, middle between ascender and descender) to the
+    /// start of its baseline, in whole pixels: Pillow's anchor "mm".
+    pub fn middle(&mut self, text: &str) -> (i32, i32) {
+        let width: i32 = self.layout(text, false).iter().map(|g| g.1).sum();
+        (-pixel(width / 2), pixel((self.metrics.ascender + self.metrics.descender) / 2))
     }
 
     /// Coverage of the text; start is the fraction of a pixel the pen begins at.

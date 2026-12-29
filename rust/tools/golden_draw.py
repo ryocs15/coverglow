@@ -255,6 +255,54 @@ def painter(px):
     return out
 
 
+TEXTS = ["Golden Hour Drive", "AVATAR Tokyo, To. We're", "ŞİMDİ ÇALIYOR · DURAKLATILDI", "İstanbul'da ğüşöç", "",
+         "夜明けのうた", "안녕하세요 world", "你好世界 abc", "สวัสดี", "नमस्ते", "🎵🔥 mix ❤️", "e\u0301a\u0308 Beyonce\u0301",
+         "👨‍👩‍👧 family", "\u0378?", "★☾♫ → ½", "Кино — Группа крови", "مرحبا", "a\u200bb", "%45", "3:34",
+         "A Very Long Title That Never Ends (Remastered 2011) [feat. Somebody Else]",
+         "とても長い曲のタイトルは二行に分けられます そして続く", "   spaced   out   "]
+
+
+@part
+def text(px):
+    """TextFont through Drawer.text, with fallback fonts; fitting and wrapping."""
+    rnd, out = random.Random(6), []
+    for ui in ("material", "shadcn", "neu"):
+        for sc in (1, 1.5):
+            s.set_style(ui, sc)
+            for name, size in (("segoeui.ttf", 12), ("seguisb.ttf", 19), ("segoeui.ttf", 14), ("seguisb.ttf", 11),
+                               ("seguisb.ttf", 34), ("segoeui.ttf", 10)):
+                font = s.TextFont(name, size, sc, bold=name == "seguisb.ttf")
+                for t in TEXTS:
+                    w, h = min(420, math.ceil(font.getlength(t)) + 30), font.asc + font.desc + 14
+                    grey = Image.linear_gradient("L").resize((w, h))
+                    img = Image.merge("RGBA", (grey, grey, grey, grey.rotate(180)))
+                    at = px.add(img)
+                    anchor = rnd.choice(("la", "lm", "mm", "rm"))
+                    x = {"l": rnd.uniform(0, 20), "m": w / 2 + rnd.random(), "r": w - rnd.uniform(1, 9)}[anchor[0]]
+                    y = rnd.uniform(0, 9) if anchor[1] == "a" else h / 2 + rnd.random()
+                    if rnd.random() < 0.15:   # starts outside the image: another path in Drawer.text
+                        x = -rnd.uniform(0.1, 9)
+                    fill = tuple(rnd.randint(0, 255) for _ in range(3)) + (255,)
+                    s.Drawer(img).text((x, y), t, font=font, fill=fill, anchor=anchor)
+                    widths = [rnd.uniform(5, 260) for _ in range(6)]
+                    out.append({"ui": ui, "scale": sc, "bold": font.bold, "px": size, "text": t, "x": x, "y": y,
+                                "anchor": anchor, "fill": fill, "len": font.getlength(t), "asc": font.asc,
+                                "desc": font.desc, "src": at, "out": px.add(img), "widths": widths,
+                                "fit": [s.fit_text(t, font, v) for v in widths],
+                                "wrap": [s.wrap_text(t, font, v, 1 + i % 3) for i, v in enumerate(widths)]})
+    path = os.path.join(s.FONT_DIR, "SegoeIcons.ttf")
+    if os.path.exists(path):
+        for size in (18, 19, 24, 26, 40):
+            for sc in (0.6, 1, 1.5):
+                font = ImageFont.truetype(path, max(6, round(size * sc)))
+                for glyph in "\uF5B0\uE769\uE892\uE893\uE8B1\uE8EE\uE8ED\uE8D6\uE8A7\uE946\uEB52\uEB51\uE74F\uE767":
+                    img = Image.new("RGBA", (70, 70), (20, 40, 60, rnd.choice((0, 128, 255))))
+                    at, x, y = px.add(img), rnd.uniform(30, 40), rnd.uniform(30, 40)
+                    s.Drawer(img).text((x, y), glyph, font=font, fill=(250, 200, 90, 255), anchor="mm")
+                    out.append({"icon": glyph, "px": size, "scale": sc, "x": x, "y": y, "src": at, "out": px.add(img)})
+    return out
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     for name in sys.argv[1:] or PARTS:
