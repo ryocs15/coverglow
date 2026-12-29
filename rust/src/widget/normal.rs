@@ -6,7 +6,7 @@ use crate::draw::image::Mask;
 use crate::draw::scale::{Filter, resize};
 use crate::draw::shapes::curve_line;
 use crate::draw::text::{Anchor, fit_text, wrap_text};
-use crate::fmt::fmt_time;
+use crate::fmt::{fmt_percent, fmt_time};
 use crate::lang::t_in;
 use crate::palette::{mix, readable};
 use std::f64::consts::PI;
@@ -118,7 +118,8 @@ impl Widget {
         self.painter.rr(img, self.rect(x, y, x + size, y + size, 20.0), BLACK, 150);
         self.icon(img, cx, cy - 16.0, if percent == 0 { icon::MUTE } else { icon::VOLUME }, 24, WHITE);
         let (tx, ty) = (self.x(cx), self.x(cy + 14.0));
-        self.fonts.title.draw(img, tx, ty, &format!("%{percent}"), opaque(WHITE), Anchor::MM);
+        let text = fmt_percent(percent, self.look.lang);
+        self.fonts.title.draw(img, tx, ty, &text, opaque(WHITE), Anchor::MM);
         self.volume_bar(img, percent, x + margin, size - 2.0 * margin, y + size - 14.0);
     }
 

@@ -33,21 +33,28 @@ pub struct RecapDialog {
     status: String,
 }
 
-/// Small enough for the window.
-pub fn shrink(img: &Rgb) -> Rgb {
-    if img.h <= MAX_H {
+/// At most this high.
+pub fn shrink(img: &Rgb, most: usize) -> Rgb {
+    if img.h <= most {
         return img.clone();
     }
-    let w = py_round(img.w as f64 * (MAX_H as f64 / img.h as f64)) as usize;
-    resize(img, w, MAX_H, Filter::Lanczos)
+    let w = py_round(img.w as f64 * (most as f64 / img.h as f64)) as usize;
+    resize(img, w, most, Filter::Lanczos)
 }
 
 impl RecapDialog {
-    pub fn new(look: &Look, pal: Palette, s: f64, year: i32, picture: Rgb) -> RecapDialog {
-        let shown = Rc::new(shrink(&picture).to_rgba());
+    /// room: how high all of it may be.
+    pub fn new(look: &Look, pal: Palette, s: f64, year: i32, picture: Rgb, room: i32) -> RecapDialog {
+        let shown = Rc::new(shrink(&picture, MAX_H).to_rgba());
         let (kit, sheet) = (Kit::new(look, s, pal), Sheet::default());
         let mut d = RecapDialog { kit, sheet, lang: look.lang, year, picture, shown, status: String::new() };
         d.lay_out();
+        let too_high = d.sheet.size.1 as i32 - room;
+        if too_high > 0 {
+            let most = (d.shown.h as i32 - too_high).max(100) as usize;
+            d.shown = Rc::new(shrink(&d.picture, most).to_rgba());
+            d.lay_out();
+        }
         d
     }
 

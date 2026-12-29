@@ -28,7 +28,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     PeekMessageW, QS_ALLINPUT, RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SetCursor, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
     UpdateLayeredWindowIndirect, WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
     WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 use windows::core::{Error, HSTRING, PCWSTR, Result, w};
@@ -60,6 +60,8 @@ pub enum Event {
     /// A dialog has to be drawn again.
     Paint,
     Close,
+    /// Windows wants to shut down; the program may be ended right after this.
+    SessionEnds,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,6 +201,11 @@ pub(super) unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp
         WM_ACTIVATE if wp.0 as u16 as u32 == WA_INACTIVE => send(Event::FocusLost),
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => send(Event::DisplayChange),
         WM_CLOSE => send(Event::Close),
+        // the event is handled before the next message, the one after which Windows ends the program
+        WM_QUERYENDSESSION => {
+            send(Event::SessionEnds);
+            return LRESULT(1); // it may
+        }
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }
     LRESULT(0)

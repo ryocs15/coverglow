@@ -4,6 +4,7 @@ use super::card::Card;
 use super::normal::opaque;
 use super::*;
 use crate::draw::text::{Anchor, fit_text};
+use crate::fmt::fmt_percent;
 use crate::lang::t_in;
 use crate::palette::readable;
 
@@ -85,7 +86,7 @@ impl Widget {
                 w.fonts.mini_title.draw(img, x, w.x(40.0), &sub, on, Anchor::LM);
             } else if let Some(v) = m.value {
                 w.fonts.button.draw(img, x, w.x(22.0), &m.text, on, Anchor::LM);
-                let percent = format!("%{}", py_round(v * 100.0));
+                let percent = fmt_percent(py_round(v * 100.0), w.look.lang);
                 let right = w.x(wide - 20.0);
                 w.fonts.button.draw(img, right, w.x(22.0), &percent, opaque(accent), Anchor::RM);
                 w.painter.rr(img, w.rect(64.0, 36.0, wide - 20.0, 41.0, 2.5), w.pal["on_surface"], 30);

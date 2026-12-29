@@ -1,6 +1,7 @@
 //! Numbers and times as shown on screen.
 
 use crate::lang::{Lang, t_in};
+use std::fmt::Display;
 
 /// 1234567 -> "1,234,567" (English) / "1.234.567" (Turkish).
 pub fn fmt_int(n: i64, lang: Lang) -> String {
@@ -14,6 +15,11 @@ pub fn fmt_int(n: i64, lang: Lang) -> String {
         out.push(c);
     }
     out
+}
+
+/// 80 -> "80%" (English) / "%80" (Turkish).
+pub fn fmt_percent(n: impl Display, lang: Lang) -> String {
+    if lang == Lang::En { format!("{n}%") } else { format!("%{n}") }
 }
 
 pub fn fmt_dur(sec: f64, lang: Lang) -> String {

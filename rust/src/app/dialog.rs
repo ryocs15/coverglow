@@ -8,7 +8,7 @@ use crate::dialog::recap::RecapDialog;
 use crate::dialog::search::SearchDialog;
 use crate::dialog::song::{Known, SongDialog};
 use crate::dialog::{Deed, Dialog, Kind, Outcome};
-use crate::index::Index;
+use crate::index::{Index, song_totals};
 use crate::job::Job;
 use crate::palette::Palette;
 use crate::picture::write_png;
@@ -181,8 +181,8 @@ impl<D: Desktop> App<D> {
         let secs = self.player.position(now, self.d.utc()).1;
         let (Track::Live(song) | Track::Offline(song)) = self.player.track() else { return };
         let web = self.lists.web.clone();
-        let index = self.index();
-        let heard = index.song(song.title, song.artist).map(|t| t.describe("", self.look().lang));
+        let heard = song_totals(&self.stats.file.days, &self.lists.imported, song.title, song.artist);
+        let heard = heard.map(|t| t.describe("", self.look().lang));
         let known = Known {
             title: song.title.into(),
             artist: song.artist.into(),
@@ -206,7 +206,10 @@ impl<D: Desktop> App<D> {
         }
         let data = year_data(&self.stats.file.days, &self.lists.imported, year);
         let ((look, pal), picture) = (self.dialog_colors(), self.widget.recap(year, &data));
-        self.open(Open::Recap(RecapDialog::new(&look, pal, self.dpi, year, picture)), "");
+        // it has to fit on every screen, together with its title bar and edges
+        let lowest = self.d.monitors().iter().map(|m| m.work.bottom - m.work.top).min().unwrap_or(i32::MAX);
+        let room = lowest - (40.0 * self.dpi) as i32;
+        self.open(Open::Recap(RecapDialog::new(&look, pal, self.dpi, year, picture, room)), "");
     }
 
     fn recap(&mut self) -> Option<&mut RecapDialog> {

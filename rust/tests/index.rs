@@ -1,4 +1,5 @@
-use coverglow::index::{Found, Index, norm};
+use coverglow::index::{Found, Index, norm, song_totals};
+use coverglow::lang::Lang;
 use coverglow::summary::{Days, year_data};
 use serde_json::{Value, json};
 use std::sync::LazyLock;
@@ -49,10 +50,26 @@ fn a_song_is_found_under_another_artist_spelling() {
     let mut live = Days::new();
     let day = json!({"sec": 9.0, "tracks": {"T\tA": 5.0, "T\tB": 4.0}});
     live.insert("2026-01-01".into(), serde_json::from_value(day).unwrap());
-    let index = Index::new(&live, &Days::new());
-    let sec = |title, artist| index.song(title, artist).map(|t| t.sec);
+    let song = |title, artist| song_totals(&live, &Days::new(), title, artist);
+    let sec = |title, artist| song(title, artist).map(|t| t.sec);
     assert_eq!((sec("T", "B, C"), sec("T", "a"), sec("t", "A")), (Some(4.0), Some(5.0), None));
-    assert_eq!(index.song("T", "A").unwrap().best_year(), Some("2026"));
+    assert_eq!(song("T", "A").unwrap().best_year(), Some("2026"));
+}
+
+/// Without making the whole index, which takes long.
+#[test]
+fn one_song_has_the_same_totals_as_in_the_search() {
+    let (live, imported) = (days("live"), days("imported"));
+    let index = Index::new(&live, &imported);
+    let mut songs = 0;
+    for (found, want) in index.search("a") {
+        let Found::Song { title, artist } = found else { continue };
+        let got = song_totals(&live, &imported, title, artist).unwrap();
+        assert_eq!(got.describe("x", Lang::En), want.describe("x", Lang::En), "{title}");
+        assert_eq!(got.years, want.years);
+        songs += 1;
+    }
+    assert!(songs > 10);
 }
 
 #[test]
@@ -83,4 +100,7 @@ fn how_long_a_large_history_takes() {
     let made = at.elapsed();
     let n = index.search("song").len();
     println!("index {made:?}, search {:?}, {n} rows", at.elapsed() - made);
+    let at = std::time::Instant::now();
+    assert!(song_totals(&days, &none, "Song 131", "someone else").is_some());
+    println!("one song {:?}", at.elapsed());
 }

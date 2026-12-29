@@ -2,7 +2,7 @@
 
 use crate::fmt::{fmt_dur, fmt_int};
 use crate::lang::{Lang, t_in};
-use crate::stats::{stat_artist, stat_get};
+use crate::stats::{Day, stat_artist, stat_get};
 use crate::summary::Days;
 use indexmap::IndexMap;
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,12 +75,34 @@ fn split(key: &str) -> (&str, &str) {
     key.split_once('\t').unwrap_or((key, ""))
 }
 
+/// All days, the oldest first.
+fn in_order<'a>(live: &'a Days, imported: &'a Days) -> impl Iterator<Item = (&'a str, &'a Day)> {
+    let days: BTreeSet<&String> = live.keys().chain(imported.keys()).collect();
+    days.into_iter().filter_map(|day| Some((day.as_str(), stat_get(live, imported, day)?)))
+}
+
+/// Of one song, or of another with its title, as its artist may be spelled differently. None: never
+/// heard. Much faster than an Index of everything.
+pub fn song_totals(live: &Days, imported: &Days, title: &str, artist: &str) -> Option<Totals> {
+    let of = |key: &str| {
+        let mut t = Totals::default();
+        for (day, d) in in_order(live, imported) {
+            if let Some(sec) = d.tracks.get(key) {
+                t.add(day, *sec, d.counts.get(key).copied().unwrap_or(0));
+            }
+        }
+        (t.days > 0).then_some(t)
+    };
+    of(&format!("{title}\t{}", stat_artist(artist))).or_else(|| {
+        let mut heard = in_order(live, imported).flat_map(|(_, d)| d.tracks.keys());
+        of(heard.find(|key| split(key).0 == title)?)
+    })
+}
+
 impl Index {
     pub fn new(live: &Days, imported: &Days) -> Index {
         let mut index = Index::default();
-        let days: BTreeSet<&String> = live.keys().chain(imported.keys()).collect();
-        for day in days {
-            let Some(d) = stat_get(live, imported, day) else { continue };
+        for (day, d) in in_order(live, imported) {
             let mut artists: IndexMap<&str, (f64, u64)> = IndexMap::new();
             for (key, sec) in &d.tracks {
                 let plays = d.counts.get(key).copied().unwrap_or(0);
@@ -99,12 +121,6 @@ impl Index {
             t.norm = norm(key);
         }
         index
-    }
-
-    /// This song; or one of the same title, as its artist may be spelled differently.
-    pub fn song(&self, title: &str, artist: &str) -> Option<&Totals> {
-        let known = self.songs.get(&format!("{title}\t{}", stat_artist(artist)));
-        known.or_else(|| self.songs.iter().find(|(key, _)| split(key).0 == title).map(|(_, t)| t))
     }
 
     /// Artists first, then songs, the most heard ones first. Every word has to be in the name.

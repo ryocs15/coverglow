@@ -852,7 +852,7 @@ fn each_setting_of_the_menu_takes_effect() {
         ("", "Light", "theme", json!("light")),
         ("", "Translucent", "bg", json!("clear")),
         ("", "Large", "scale", json!(1.15)),
-        ("", "%80", "opacity", json!(80)),
+        ("", "80%", "opacity", json!(80)),
         ("Widget", "Always on top", "mode", json!("top")),
         ("", "Lock position", "locked", json!(true)),
         ("", "Wavy progress bar", "wave", json!(false)),
@@ -1332,7 +1332,7 @@ fn share_card_says_copied_only_if_it_was() {
         t.open_menu();
         t.choose("Share");
         t.choose("Copy share card");
-        assert_eq!((&t.w().copied[..], &t.w().saved[..]), (&["1080x1350".to_string()][..], &["ACDC Live".to_string()][..]));
+        assert_eq!((&t.w().copied[..], &t.w().saved[..]), (&["1080x1350".to_string()][..], &["ACDC Live - Nova Harbor".to_string()][..]));
         assert_eq!(t.app.last_message(), coverglow::lang::t_in(coverglow::lang::Lang::En, text, &[]));
     }
 }
@@ -1810,9 +1810,13 @@ fn without_premium_spotify_opens_the_song() {
 
 /// Logged in, with the list switched on.
 fn online(settings: Value, st: TrackState) -> (Test, Arc<FakeHttp>) {
+    online_with(spotify, settings, st)
+}
+
+fn online_with(answer: impl Fn(&Request) -> http::Answer + Send + Sync + 'static, settings: Value, st: TrackState) -> (Test, Arc<FakeHttp>) {
     let dir = tempfile::tempdir().unwrap();
     http::logged_in(dir.path()).save();
-    let net = FakeHttp::new(spotify);
+    let net = FakeHttp::new(answer);
     let mut all = json!({"show_queue": true});
     all.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
     (start_online(dir, all, st, net.clone()), net)
@@ -2071,6 +2075,15 @@ fn the_saved_recap_is_named() {
 }
 
 #[test]
+fn the_recap_fits_on_a_small_screen() {
+    let (mut t, _) = opened_year();
+    t.set().monitors[0].work = Rect { left: 0, top: 0, right: 1366, bottom: 728 };
+    t.click_on(Hit::Recap);
+    let (_, high) = t.w().dialogs[&Kind::Recap].size;
+    assert!((600..=728 - 39).contains(&high), "{high}, and the title bar on top"); // 31 and the edges
+}
+
+#[test]
 fn a_failed_recap_save_says_so() {
     let (mut t, _) = opened_year();
     let dir = tempfile::tempdir().unwrap();
@@ -2315,6 +2328,18 @@ fn a_device_gets_the_music() {
     t.wait("the request", |_| !asked(&net, Method::Put, "/me/player").is_empty());
     let sent = &asked(&net, Method::Put, "/me/player")[0];
     assert!(sent.contains(r#""device_ids":["tv"]"#) && sent.contains(r#""play":true"#), "{sent}");
+}
+
+#[test]
+fn a_device_that_does_not_take_over_says_so() {
+    let refuse = |r: &Request| if r.method == Method::Put { http::status(404) } else { spotify(r) };
+    let (mut t, _) = online_with(refuse, json!({}), song("S", true));
+    t.pass(1.0);
+    t.open_menu();
+    t.choose(&en("m_devices"));
+    t.wait("the devices", |t| t.app.menu_row("TV").is_some());
+    t.choose("TV");
+    t.wait("the message", |t| t.app.last_message() == "Couldn't switch devices");
 }
 
 #[test]
@@ -2567,6 +2592,20 @@ fn a_click_installs_the_update() {
     t.pass(1.0);
     choose_update(&mut t);
     t.wait("the installer again", |t| t.w().installs.len() == 2);
+}
+
+/// Windows ends the program right after its question whether it may shut down.
+#[test]
+fn a_shutdown_keeps_the_stats() {
+    for pane in [Pane::Widget, Pane::Toast] {
+        let mut t = start(json!({}), song("S", true));
+        t.pass(5.0);
+        let file = t.dir.path().join("stats.json");
+        assert!(!file.exists());
+        t.app.event(pane, Event::SessionEnds, t.now);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("Nova Harbor"));
+        assert!(!t.app.quitting()); // another program may still stop the shutdown
+    }
 }
 
 #[test]

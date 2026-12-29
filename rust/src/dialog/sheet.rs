@@ -245,12 +245,6 @@ impl<A: Copy + PartialEq> Sheet<A> {
         all.map(String::as_str).collect()
     }
 
-    /// Does anything stick out of the window or its edges? (tests)
-    pub fn sticks_out(&self) -> bool {
-        let (w, h) = (self.size.0 as i32 - PAD.0, self.size.1 as i32 - PAD.1);
-        self.items.iter().any(|([x0, y0, x1, y1], _)| *x0 < PAD.0 || *y0 < PAD.1 || *x1 > w || *y1 > h)
-    }
-
     fn redraw_if(changed: bool) -> SheetEvent<A> {
         if changed { SheetEvent::Redraw } else { SheetEvent::Nothing }
     }

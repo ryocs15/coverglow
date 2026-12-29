@@ -3,7 +3,7 @@
 coverglow.py is taken from git into a temp folder and imported from
 there, so the real config, token, stats and history are never loaded. Run from the repo root:
     python rust/tools/golden.py
-Writes rust/lang/{tr,en}.json and rust/tests/golden/*. dpapi_config.json only decrypts for this
+Writes rust/tests/golden/*. dpapi_config.json only decrypts for this
 Windows user, so it is git-ignored.
 """
 import base64
@@ -36,11 +36,6 @@ def put(rel, data, base=OUT, indent=1):
         json.dump(data, f, ensure_ascii=False, indent=indent)
     written.append(os.path.relpath(path, ROOT))
 
-
-# string tables; the one text that 1.4.1 forgot (it shows the key), added with the user's yes
-s.STRINGS["tr"]["sl_hours"], s.STRINGS["en"]["sl_hours"] = "Saat", "Hours"
-for lang in ("tr", "en"):
-    put(f"{lang}.json", s.STRINGS[lang], base=os.path.join(RUST, "lang"))
 
 # rounding
 random.seed(7)

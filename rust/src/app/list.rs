@@ -11,12 +11,13 @@ use crate::import::load_imported_history;
 use crate::lang::{Lang, t_in};
 use crate::lyrics::{Lyrics, LyricsState, line_at, shift};
 use crate::media::Command;
+use crate::menu::icon;
 use crate::net::Http;
 use crate::paths::AppPaths;
 use crate::picture::decode;
 use crate::summary::{Days, Period, last_year_today, since, summary};
 use crate::web::{ListError, Web};
-use crate::widget::{Body, Hit, LIST_TOP, ListRow, ListView, LyricsView, Song, StatsView, Tab, Thumb, Top, Track, Widget};
+use crate::widget::{Body, Hit, LIST_TOP, ListRow, ListView, LyricsView, Message, Song, StatsView, Tab, Thumb, Top, Track, Widget};
 use crate::win::spotify::search_links;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use chrono::{Local, NaiveDate};
@@ -135,7 +136,7 @@ impl<D: Desktop> App<D> {
 
     /// Each tick: tell the lists what is playing and which of them is on the screen.
     pub(super) fn feed_lists(&mut self, now: f64, playing: bool) {
-        let (tab, st) = (self.open_tab(), &self.player.st);
+        let tab = self.open_tab();
         self.lists.web.watch(tab == Some(Tab::Queue));
         if tab == Some(Tab::Lists) {
             self.lists.web.load_playlists();
@@ -143,6 +144,11 @@ impl<D: Desktop> App<D> {
         if let Some(uri) = self.lists.web.take_refused() {
             self.d.open_spotify(Some(&uri), None);
         }
+        if self.lists.web.take_device_failed() {
+            let text = self.t("dev_switch_err");
+            self.say(Message { icon: icon::DEVICE, text, ..Message::default() }, 1.4, None, now);
+        }
+        let st = &self.player.st;
         if !st.ok || self.player.skipping() {
             return; // nothing for the songs in between
         }

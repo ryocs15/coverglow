@@ -24,7 +24,7 @@ with open(os.path.join(TMP, "config.json"), "w", encoding="utf-8") as f:
     json.dump({"lang": "en", "startup": False, "memory": False, "toast": False}, f)
 sys.path.insert(0, TMP)
 import coverglow as s  # noqa: E402
-s.STRINGS["tr"]["sl_hours"], s.STRINGS["en"]["sl_hours"] = "Saat", "Hours"  # as in golden.py
+s.STRINGS["tr"]["sl_hours"], s.STRINGS["en"]["sl_hours"] = "Saat", "Hours"  # 1.4.1 forgot it
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont  # noqa: E402
 
 PARTS = {}

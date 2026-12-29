@@ -4,6 +4,7 @@
 pub mod panel;
 
 use crate::config::Config;
+use crate::fmt::fmt_percent;
 use crate::lang::{Lang, t_in};
 use crate::palette::{ACCENTS, Seed};
 use crate::update::APP_VERSION;
@@ -234,7 +235,7 @@ impl MenuState<'_> {
     }
 
     fn percent(&self, text: &str, key: &'static str, values: &[u32]) -> Row {
-        self.setting(text, key, values.iter().map(|v| (json!(v), format!("%{v}"))).collect())
+        self.setting(text, key, values.iter().map(|v| (json!(v), fmt_percent(v, self.lang))).collect())
     }
 
     fn alarm(&self) -> (bool, String) {
@@ -266,10 +267,10 @@ fn main_page(s: &MenuState) -> Vec<Row> {
     let locked = s.on("locked");
     let theme = s.get("theme").as_str().map(|v| format!("th_{v}")).unwrap_or_default();
     let opacity = s.number("opacity");
-    let look = s.t(&theme) + &if opacity < 100.0 { format!(" · %{opacity}") } else { String::new() };
+    let look = s.t(&theme) + &if opacity < 100.0 { format!(" · {}", fmt_percent(opacity, s.lang)) } else { String::new() };
     let sleep = s.sleep_min.map(|m| t_in(s.lang, "sleep_left", &[("m", &m.to_string())]));
     let (alarm_on, alarm) = s.alarm();
-    let duck = if s.on("duck") { format!("%{}", s.number("duck_level")) } else { s.t("off") };
+    let duck = if s.on("duck") { fmt_percent(s.number("duck_level"), s.lang) } else { s.t("off") };
     let language = if s.lang == Lang::Tr { "Türkçe" } else { "English" };
     let nothing = String::new;
     let mut page = vec![

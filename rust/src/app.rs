@@ -944,6 +944,7 @@ impl<D: Desktop> App<D> {
 
     pub fn event(&mut self, pane: Pane, e: Event, now: f64) {
         self.guarded(|app| match pane {
+            _ if e == Event::SessionEnds => app.stats.save(true),
             Pane::Widget => app.handle(e, now),
             Pane::Menu => app.menu_event(e, now),
             Pane::Toast => app.toast_event(e, now),
@@ -990,7 +991,7 @@ impl<D: Desktop> App<D> {
             Event::Wheel { x, y, up, ctrl } => self.wheel(x, y, up, ctrl, now),
             Event::DisplayChange if self.drag_window.is_none() => self.place(false),
             Event::Shortcut(s) => self.shortcut(s, now),
-            Event::DisplayChange | Event::Key(_) | Event::FocusLost | Event::Paint | Event::Typed | Event::FieldFocus(_) => {}
+            Event::DisplayChange | Event::Key(_) | Event::FocusLost | Event::Paint | Event::Typed | Event::FieldFocus(_) | Event::SessionEnds => {}
             Event::Close => self.quitting = true,
         }
     }

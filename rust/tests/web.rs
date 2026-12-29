@@ -590,3 +590,48 @@ fn a_refused_login_is_told_whoever_finds_out() {
     assert!(!w.session().connected());
     until("the news", || w.version() > before);
 }
+
+#[test]
+fn a_like_check_on_its_way_does_not_undo_a_click() {
+    let dir = tempdir().unwrap();
+    let (go, wait) = std::sync::mpsc::channel::<()>();
+    let wait = std::sync::Mutex::new(wait);
+    let (w, http) = web(dir.path(), move |r| match (r.method, r.url.contains("contains")) {
+        (_, true) => {
+            wait.lock().unwrap().recv().unwrap();
+            ok(json!([false]))
+        }
+        (Method::Put, _) => Ok(Vec::new()),
+        _ => ok(now_playing("Now")),
+    });
+    let fetching = {
+        let w = w.clone();
+        std::thread::spawn(move || w.fetch().unwrap())
+    };
+    until("the check", || http.count("contains") == 1);
+    assert!(w.toggle_like("Now"));
+    until("the like", || http.count("/me/library?") == 1);
+    go.send(()).unwrap();
+    fetching.join().unwrap();
+    assert!(w.liked("Now"));
+}
+
+#[test]
+fn two_refused_clicks_leave_the_heart_as_it_was() {
+    for liked in [false, true] {
+        let dir = tempdir().unwrap();
+        let (w, http) = web(dir.path(), move |r| match (r.method, r.url.contains("contains")) {
+            (_, true) => ok(json!([liked])),
+            (Method::Get, _) => ok(now_playing("Now")),
+            _ => {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                status(500)
+            }
+        });
+        w.fetch().unwrap();
+        assert!(w.toggle_like("Now") && w.toggle_like("Now"));
+        until("both answers", || http.count("/me/library?") == 2);
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        assert_eq!(w.liked_state("Now"), Some(liked));
+    }
+}

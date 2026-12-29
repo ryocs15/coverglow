@@ -65,6 +65,9 @@ fn the_window_works() {
     send(WM_RBUTTONUP, 0, 9, 8);
     send(WM_MOUSELEAVE, 0, 0, 0);
     let got = events(Duration::from_millis(100));
+    // SAFETY: a message to our own window.
+    let may_end = unsafe { SendMessageW(w.hwnd(), WM_QUERYENDSESSION, None, None) };
+    assert_eq!((may_end.0, events(Duration::ZERO)), (1, vec![Event::SessionEnds]));
     let at = |x, y| (x, y, (x - 40, y + 90));
     let press = |e: &Event, (x, y, screen)| matches!(*e, Event::Press { x: a, y: b, screen: s } if (a, b, s) == (x, y, screen));
     assert!(press(&got[0], at(5, 6)), "{got:?}");

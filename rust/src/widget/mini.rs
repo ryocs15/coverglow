@@ -4,6 +4,7 @@ use super::normal::{BLACK, Canvas, WHITE, opaque};
 use super::*;
 use crate::draw::image::{Image, Mask};
 use crate::draw::text::{Anchor, fit_text};
+use crate::fmt::fmt_percent;
 use crate::lang::t_in;
 use crate::palette::mix;
 
@@ -68,7 +69,7 @@ impl Widget {
         if let Some(v) = view.volume {
             self.painter.rr(&mut c.img, frame, BLACK, 150);
             let (x, y) = (self.x(middle), self.x(middle - 3.0));
-            self.fonts.button.draw(&mut c.img, x, y, &format!("%{v}"), opaque(WHITE), Anchor::MM);
+            self.fonts.button.draw(&mut c.img, x, y, &fmt_percent(v, self.look.lang), opaque(WHITE), Anchor::MM);
             self.volume_bar(&mut c.img, v, at + 8.0, ART - 16.0, at + ART - 9.0);
         } else if view.hover == Some(Hit::Art) {
             self.painter.rr(&mut c.img, frame, BLACK, 110);

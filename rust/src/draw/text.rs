@@ -52,7 +52,7 @@ pub enum Anchor {
 }
 
 /// Fonts for characters missing in the main one: regular, bold, script.
-const FALLBACK: [(&str, &str, Script); 10] = [
+const FALLBACK: [(&str, &str, Script); 12] = [
     ("YuGothM.ttc", "YuGothB.ttc", Script::Japanese),
     ("msgothic.ttc", "msgothic.ttc", Script::Japanese),
     ("malgun.ttf", "malgunbd.ttf", Script::Korean),
@@ -61,8 +61,10 @@ const FALLBACK: [(&str, &str, Script); 10] = [
     ("simsun.ttc", "simsun.ttc", Script::Chinese),
     ("LeelawUI.ttf", "LeelawUI.ttf", Script::Other), // Thai etc.
     ("Nirmala.ttc", "Nirmala.ttc", Script::Other),   // Indic scripts
+    ("Nirmala.ttf", "NirmalaB.ttf", Script::Other),  // the same in older Windows
     ("seguisym.ttf", "seguisym.ttf", Script::Other), // symbols
     ("seguiemj.ttf", "seguiemj.ttf", Script::Emoji),
+    ("segoeui.ttf", "seguisb.ttf", Script::Other), // Hebrew, Arabic, Georgian, Armenian
 ];
 
 #[derive(Clone, Copy, PartialEq)]

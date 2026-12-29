@@ -136,6 +136,9 @@ impl Sound {
         if let Some(d) = &mut self.duck {
             d.before = None;
         }
+        if self.alarm.take_if(|a| a.rising.is_some()).is_some() {
+            mark(cfg, None);
+        }
     }
 
     // ---- lower while talking

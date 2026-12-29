@@ -351,7 +351,7 @@ impl<D: Desktop> App<D> {
             return;
         }
         let card = self.widget.share_card(&title, &artist);
-        let (copied, saved) = (self.d.copy_picture(&card), self.d.save_card(&file_name(&title), &card));
+        let (copied, saved) = (self.d.copy_picture(&card), self.d.save_card(&file_name(&title, &artist), &card));
         let text = self.t(match (copied, saved) {
             (true, true) => "sh_card_ok",
             (true, false) => "wr_copied",

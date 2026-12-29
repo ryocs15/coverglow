@@ -11,11 +11,14 @@ pub fn song_link(id: Option<&str>, title: &str, artist: &str) -> String {
     }
 }
 
-/// The title as a file name.
-pub fn file_name(title: &str) -> String {
+/// Title and artist as a file name.
+pub fn file_name(title: &str, artist: &str) -> String {
     let allowed = |c: &char| !r#"<>:"/\|?*"#.contains(*c) && !c.is_control();
-    let name: String = title.chars().filter(allowed).take(60).collect();
-    if name.trim().is_empty() { "song".into() } else { name.trim().into() }
+    let mut parts = [(title, 60), (artist, 40)].map(|(text, most)| {
+        text.chars().filter(allowed).take(most).collect::<String>().trim().to_string()
+    }).to_vec();
+    parts.retain(|p| !p.is_empty());
+    if parts.is_empty() { "song".into() } else { parts.join(" - ") }
 }
 
 /// A picture as Windows' clipboard takes it (CF_DIB): header, then BGR rows from the bottom, each

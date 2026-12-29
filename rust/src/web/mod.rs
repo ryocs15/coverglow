@@ -69,15 +69,26 @@ impl Lists {
 }
 
 #[derive(Default)]
+struct Like {
+    /// What the heart shows; None: not known (yet).
+    shown: Option<bool>,
+    /// What Spotify said last.
+    known: Option<bool>,
+    /// When Spotify was asked; a click makes an answer that is on its way too old.
+    asked: Option<f64>,
+    /// Clicks that Spotify hasn't answered.
+    pending: u32,
+}
+
+#[derive(Default)]
 struct State {
     queue: Option<Vec<QueueItem>>,
     stale: bool,
     error: Option<ListError>,
     net_down: bool,
     current: Option<Current>,
-    /// By song id: liked, and when that was asked.
-    liked: HashMap<String, bool>,
-    liked_at: HashMap<String, f64>,
+    /// By song id.
+    likes: HashMap<String, Like>,
     playlists: Option<Vec<Playlist>>,
     playlists_failed: bool,
     /// Don't ask for the playlists before then.
@@ -85,6 +96,8 @@ struct State {
     devices: Option<Devices>,
     /// A playlist that Spotify didn't want to play from here.
     refused: Option<String>,
+    /// The music didn't move to the chosen device.
+    device_failed: bool,
     song: Option<(String, String)>,
     playing: bool,
     watching: bool,
@@ -208,8 +221,7 @@ impl Web {
         s.stale = false;
         s.error = None;
         s.current = None;
-        s.liked.clear();
-        s.liked_at.clear();
+        s.likes.clear();
         s.playlists = None;
         s.playlists_failed = false;
         s.playlists_due = 0.0;
@@ -496,18 +508,22 @@ impl Web {
 
     /// Ask at most every 30 s: it may have changed in the Spotify app.
     fn check_liked(&self, id: &str) {
+        let now = monotonic();
         {
             let mut s = self.state();
-            let now = monotonic();
-            if !self.can_like() || s.liked_at.get(id).is_some_and(|t| now - t <= 30.0) {
+            let like = s.likes.entry(id.into()).or_default();
+            if !self.can_like() || like.pending > 0 || like.asked.is_some_and(|t| now - t <= 30.0) {
                 return;
             }
-            s.liked_at.insert(id.into(), now);
+            like.asked = Some(now);
         }
         match self.session.call(Method::Get, &format!("/me/library/contains?uris=spotify%3Atrack%3A{id}"), None) {
             Ok(reply) => {
-                let liked = reply[0] == true;
-                if self.state().liked.insert(id.into(), liked) != Some(liked) {
+                let liked = Some(reply[0] == true);
+                let mut s = self.state();
+                let Some(like) = s.likes.get_mut(id).filter(|l| l.asked == Some(now)) else { return };
+                like.known = liked;
+                if std::mem::replace(&mut like.shown, liked) != liked {
                     self.changed();
                 }
             }
@@ -524,7 +540,7 @@ impl Web {
     /// None: not known (yet).
     pub fn liked_state(&self, title: &str) -> Option<bool> {
         let s = self.state();
-        s.liked.get(&Web::id_of(&s, title)?).copied()
+        s.likes.get(&Web::id_of(&s, title)?)?.shown
     }
 
     pub fn liked(&self, title: &str) -> bool {
@@ -535,19 +551,30 @@ impl Web {
     pub fn toggle_like(self: &Arc<Self>, title: &str) -> bool {
         let mut s = self.state();
         let Some(id) = Web::id_of(&s, title) else { return false };
-        let like = s.liked.get(&id) != Some(&true);
-        s.liked.insert(id.clone(), like);
+        let like = s.likes.entry(id.clone()).or_default();
+        like.shown = Some(like.shown != Some(true));
+        like.asked = None;
+        like.pending += 1;
         drop(s);
         self.changed();
         let web = self.clone();
         thread::spawn(move || {
             let _one = web.liking.lock().unwrap_or_else(|e| e.into_inner());
-            let wanted = web.state().liked.get(&id).copied().unwrap_or(like);
+            let Some(wanted) = web.state().likes.get(&id).and_then(|l| l.shown) else { return }; // logged out
             let method = if wanted { Method::Put } else { Method::Delete };
-            if let Err(e) = web.session.call(method, &format!("/me/library?uris=spotify%3Atrack%3A{id}"), None) {
-                log(&format!("could not change like: {e}"));
-                web.state().liked.insert(id, !wanted);
-                web.changed();
+            let sent = web.session.call(method, &format!("/me/library?uris=spotify%3Atrack%3A{id}"), None);
+            let mut s = web.state();
+            let Some(like) = s.likes.get_mut(&id) else { return };
+            like.pending = like.pending.saturating_sub(1);
+            match sent {
+                Ok(_) => (like.known, like.asked) = (Some(wanted), Some(monotonic())),
+                Err(e) => {
+                    log(&format!("could not change like: {e}"));
+                    if like.pending == 0 {
+                        like.shown = like.known;
+                        web.changed();
+                    }
+                }
             }
         });
         true
@@ -580,14 +607,19 @@ impl Web {
         self.state().devices.clone().unwrap_or(Devices::Loading)
     }
 
-    /// Play on this device from now on.
+    /// Play on this device from now on; if that fails, `take_device_failed` tells once.
     pub fn transfer(self: &Arc<Self>, id: &str) {
         let (web, body) = (self.clone(), json!({"device_ids": [id], "play": true}));
         thread::spawn(move || {
             if let Err(e) = web.session.call(Method::Put, "/me/player", Some(&body)) {
                 log(&format!("could not transfer to device: {e}"));
+                web.state().device_failed = true;
             }
         });
+    }
+
+    pub fn take_device_failed(&self) -> bool {
+        std::mem::take(&mut self.state().device_failed)
     }
 }
 

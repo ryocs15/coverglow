@@ -6,7 +6,7 @@ use common::fixture;
 use coverglow::dialog::alarm::{AlarmDialog, Spot};
 use coverglow::dialog::song::release_date;
 use coverglow::dialog::history::HistoryDialog;
-use coverglow::index::Index;
+use coverglow::index::{Index, song_totals};
 use serde_json::{Value, json};
 use coverglow::dialog::Dialog;
 use coverglow::dialog::connect::ConnectDialog;
@@ -146,7 +146,7 @@ fn window_of(f: &common::Fixture, c: &Value) -> Box<dyn Dialog> {
             Box::new(s)
         }
         "song" => {
-            let heard = index.song("Golden Hour Drive", "The Paper Moons").unwrap().describe("", look.lang).trim().to_string();
+            let heard = song_totals(&days, &none, "Golden Hour Drive", "The Paper Moons").unwrap().describe("", look.lang).trim().to_string();
             let known = Known {
                 title: "Golden Hour Drive".into(),
                 artist: "The Paper Moons".into(),
@@ -170,7 +170,7 @@ fn window_of(f: &common::Fixture, c: &Value) -> Box<dyn Dialog> {
             s.wake(0.0);
             Box::new(s)
         }
-        _ => Box::new(RecapDialog::new(&look, pal, dpi, 2025, w.recap(2025, &year_data(&days, &none, 2025)))),
+        _ => Box::new(RecapDialog::new(&look, pal, dpi, 2025, w.recap(2025, &year_data(&days, &none, 2025)), i32::MAX)),
     }
 }
 

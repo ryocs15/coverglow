@@ -1,4 +1,4 @@
-use coverglow::fmt::{fmt_dur, fmt_int, fmt_time, time_ago};
+use coverglow::fmt::{fmt_percent, fmt_dur, fmt_int, fmt_time, time_ago};
 use coverglow::lang::{Lang, t_in};
 use serde_json::Value;
 
@@ -6,6 +6,11 @@ use serde_json::Value;
 fn thousands_separator_follows_the_language() {
     assert_eq!(fmt_dur(6170.0 * 3600.0, Lang::En), "6,170h");
     assert_eq!(fmt_dur(6170.0 * 3600.0, Lang::Tr), "6.170 sa");
+}
+
+#[test]
+fn the_percent_sign_follows_the_language() {
+    assert_eq!((fmt_percent(80, Lang::En), fmt_percent(80, Lang::Tr)), ("80%".into(), "%80".into()));
 }
 
 #[test]

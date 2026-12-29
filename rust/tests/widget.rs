@@ -247,7 +247,7 @@ fn the_recap_matches_python() {
         };
         let got = w.recap(2025, &data);
         assert_eq!(f.diff(&got, &c["out"]), None, "{:.300}", c.to_string());
-        assert_eq!(f.diff(&shrink(&got), &c["small"]), None, "small {:.300}", c.to_string());
+        assert_eq!(f.diff(&shrink(&got, 720), &c["small"]), None, "small {:.300}", c.to_string());
     };
     std::thread::scope(|s| f.cases.chunks(3).for_each(|part| _ = s.spawn(move || part.iter().for_each(one))));
 }

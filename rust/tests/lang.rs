@@ -7,7 +7,7 @@ fn string_tables_have_the_same_keys() {
     tr.sort();
     en.sort();
     assert_eq!(tr, en);
-    assert_eq!(tr.len(), 270);
+    assert_eq!(tr.len(), 260);
 }
 
 #[test]

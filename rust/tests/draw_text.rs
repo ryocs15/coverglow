@@ -88,3 +88,34 @@ fn a_missing_font_falls_back() {
     IconFont::new(&nowhere, 18.0, 1.0).draw(&mut img, 40.0, 15.0, '\u{E769}', [255; 3]);
     assert!(img.data.iter().any(|v| *v != 0));
 }
+
+/// Is this text drawn with real letters? Characters without one are all the same box.
+fn readable(font: &mut TextFont, letters: [&str; 2]) -> bool {
+    let [a, b] = letters.map(|text| {
+        let mut img = Rgba::new(60, 60, [0; 4]);
+        font.draw(&mut img, 15.0, 30.0, text, [255; 4], Anchor::LM);
+        img
+    });
+    a != b
+}
+
+#[test]
+fn hebrew_arabic_and_georgian_are_readable_in_every_design() {
+    for ui in [Ui::Material, Ui::Shadcn, Ui::Neu] {
+        for weight in [Weight::Regular, Weight::Semibold] {
+            let mut font = TextFont::new(&dirs(), ui, weight, 24.0, 1.0);
+            for letters in [["ש", "ל"], ["ع", "ب"], ["ა", "ქ"]] {
+                assert!(readable(&mut font, letters), "{ui:?} {weight:?} {letters:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn indian_scripts_are_readable_with_the_font_file_of_older_windows() {
+    let folder = tempfile::tempdir().unwrap();
+    let nirmala = ["Nirmala.ttc", "Nirmala.ttf"].map(|n| dirs().windows.join(n)).into_iter().find(|p| p.exists());
+    std::fs::copy(nirmala.unwrap(), folder.path().join("Nirmala.ttf")).unwrap();
+    let older = FontDirs { windows: folder.path().into() };
+    assert!(readable(&mut TextFont::new(&older, Ui::Shadcn, Weight::Regular, 24.0, 1.0), ["ह", "न"]));
+}

@@ -277,3 +277,18 @@ fn the_real_volume_is_saved_before_it_is_lowered() {
     let cfg = config(json!({"alarm": {"on": true, "time": "12:00"}}));
     Sound::new(&cfg).tick(0.0, &noon(), ON, &cfg, &mut Watch(speaker(0.8, 0.0), &cfg));
 }
+
+#[test]
+fn turning_the_alarm_down_ends_it() {
+    let (cfg, mut s) = (config(json!({"alarm": {"on": true, "time": "12:00"}})), speaker(0.8, 0.0));
+    let mut sound = Sound::new(&cfg);
+    sound.tick(0.0, &noon(), ON, &cfg, &mut s);
+    sound.tick(30.0, &noon(), ON, &cfg, &mut s);
+    assert!(s.v > 0.3);
+    s.v = 0.1;
+    sound.user_changed_volume(&cfg);
+    for now in [30.2, 61.0, 100.0] {
+        assert!(!sound.tick(now, &noon(), ON, &cfg, &mut s)); // and it doesn't ring again
+    }
+    assert_eq!((s.v, cfg.get("vol_restore")), (0.1, None));
+}
