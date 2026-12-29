@@ -217,6 +217,7 @@ impl<D: Desktop> App<D> {
             Shortcut::Louder => self.change_volume(0.05, now),
             Shortcut::Softer => self.change_volume(-0.05, now),
             Shortcut::Like => return self.like_shortcut(now),
+            Shortcut::Search => return self.open_search(),
         }
         self.render(now);
         self.tell_shortcut(s, now);
@@ -251,7 +252,7 @@ impl<D: Desktop> App<D> {
             }
             _ if is_on(&self.cfg, "notify") => return, // the new song's toast says it
             Shortcut::Next => (Message { icon: icon::NEXT, text: say("hk_next"), ..Message::default() }, 0.9),
-            Shortcut::Like => return, // it has its own
+            Shortcut::Like | Shortcut::Search => return, // they show it themselves
             Shortcut::Prev => (Message { icon: icon::PREV, text: say("hk_prev"), ..Message::default() }, 0.9),
         };
         self.say(m, seconds, fullscreen, now);

@@ -5,7 +5,7 @@ use coverglow::config::Config;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use coverglow::net::{Method, NetError, Request};
 use coverglow::store::{cache_file, cache_read};
-use coverglow::web::{Devices, ListError, Session, Web, WebError, devices, playlists, queue};
+use coverglow::web::{Devices, ListError, Session, Web, WebError, devices, found_songs, playlists, queue};
 use http::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -15,6 +15,45 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 use tempfile::tempdir;
+
+#[test]
+fn the_search_asks_for_8_songs() {
+    let dir = tempdir().unwrap();
+    let http = FakeHttp::new(|r| match r.url.as_str() {
+        _ if is_token(r) => token(),
+        "https://api.spotify.com/v1/search?q=a+%26+%C5%9F&type=track&limit=8" => {
+            let images = json!([{"width": 640, "url": "https://i.scdn.co/big"}, {"width": 64, "url": "https://i.scdn.co/small"}]);
+            let full = json!({"uri": "spotify:track:1", "name": "N", "artists": [{"name": "A"}, {"name": "B"}], "duration_ms": 61500, "album": {"images": images}});
+            // odd_replies_do_not_stop_the_search
+            ok(json!({"tracks": {"items": [null, full, {"uri": "spotify:track:2", "artists": null, "album": null}, {"name": "no uri"},
+                {"uri": "https://bad.example", "name": "X"}, 7]}}))
+        }
+        "https://i.scdn.co/small" => Ok(fs::read("../icon.png").unwrap()),
+        other => panic!("{other}"),
+    });
+    let web = Web::new(logged_in(dir.path()), http, dir.path().join("cache"));
+    let found = web.search("a & ş").unwrap();
+    let all: Vec<_> = found.iter().map(|(s, img)| (&s.uri[..], &s.name[..], &s.artist[..], s.secs, img.is_some())).collect();
+    assert_eq!(all, [("spotify:track:1", "N", "A, B", 61.5, true), ("spotify:track:2", "", "", 0.0, false)]);
+    for odd in [json!(null), json!([]), json!({"tracks": null}), json!({"tracks": {"items": {}}})] {
+        assert!(found_songs(&odd).is_empty());
+    }
+}
+
+#[test]
+fn a_song_is_queued_once() {
+    let dir = tempdir().unwrap();
+    let http = FakeHttp::new(|r| {
+        if is_token(r) {
+            return token();
+        }
+        assert!(r.once); // the real one repeats nothing that was sent already
+        Err(NetError::Dropped { sent: true, why: "cut off".into() })
+    });
+    let web = Web::new(logged_in(dir.path()), http.clone(), dir.path().join("cache"));
+    assert!(web.queue_song("spotify:track:1").is_err());
+    assert_eq!(http.count("queue?uri=spotify%3Atrack%3A1"), 1);
+}
 
 fn sent_token(body: &str) -> String {
     body.split('&').find_map(|p| p.strip_prefix("refresh_token=")).unwrap().into()

@@ -82,6 +82,14 @@ impl Web {
         });
     }
 
+    /// A small cover, now: this takes a while.
+    pub(super) fn cover_now(&self, url: &str) -> Option<Arc<Rgb>> {
+        if !self.covers.known().pictures.contains_key(url) {
+            self.load_cover(url);
+        }
+        self.cover(url)
+    }
+
     fn load_cover(&self, url: &str) {
         let path = cache_file(&self.cache, "covers", url);
         let saved = fs::read(&path).ok().and_then(|data| decode(&data));

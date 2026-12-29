@@ -15,23 +15,24 @@ pub enum Shortcut {
     Prev,
     Louder,
     Softer,
+    Search,
     Like,
 }
 
-/// In the order of menu::KEYS; None: search comes with stage 6.
-const ALL: [Option<Shortcut>; KEYS.len()] = [
-    Some(Shortcut::Play),
-    Some(Shortcut::Next),
-    Some(Shortcut::Prev),
-    Some(Shortcut::Louder),
-    Some(Shortcut::Softer),
-    None,
-    Some(Shortcut::Like),
+/// In the order of menu::KEYS.
+const ALL: [Shortcut; KEYS.len()] = [
+    Shortcut::Play,
+    Shortcut::Next,
+    Shortcut::Prev,
+    Shortcut::Louder,
+    Shortcut::Softer,
+    Shortcut::Search,
+    Shortcut::Like,
 ];
 
 /// The shortcut with this number (1, 2, ...).
 pub fn by_id(id: usize) -> Option<Shortcut> {
-    *ALL.get(id.checked_sub(1)?)?
+    ALL.get(id.checked_sub(1)?).copied()
 }
 
 /// False: another program has these keys.
@@ -51,7 +52,7 @@ pub fn register_all(hwnd: HWND) {
     let keys: [_; KEYS.len()] =
         [(once, VK_P), (once, VK_RIGHT), (once, VK_LEFT), (repeat, VK_UP), (repeat, VK_DOWN), (once, VK_S), (once, VK_L)];
     let mut taken = Vec::new();
-    for (i, (with, key)) in keys.into_iter().enumerate().filter(|(i, _)| ALL[*i].is_some()) {
+    for (i, (with, key)) in keys.into_iter().enumerate() {
         unregister(hwnd, i as i32 + 1);
         if !register(hwnd, i as i32 + 1, with, key.0) {
             taken.push(KEYS[i].0);

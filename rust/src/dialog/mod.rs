@@ -3,6 +3,7 @@
 pub mod alarm;
 pub mod connect;
 pub mod recap;
+pub mod search;
 pub mod sheet;
 
 use crate::draw::image::Rgba;
@@ -28,6 +29,7 @@ pub enum Kind {
     Alarm,
     Connect,
     Recap,
+    Search,
 }
 
 /// What only the app can do.
@@ -42,6 +44,14 @@ pub enum Deed {
     Dashboard,
     CopyRecap,
     SaveRecap,
+    Search(String),
+    /// Play this song, or add it to the queue.
+    PlaySong(String),
+    QueueSong(String),
+    /// Show it in Spotify.
+    OpenUri(String),
+    /// Go on in the connect window.
+    Reconnect,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

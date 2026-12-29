@@ -233,6 +233,10 @@ impl<D: Desktop> App<D> {
                 self.close_menu();
                 return self.open_alarm();
             }
+            Action::Search => {
+                self.close_menu();
+                return self.open_search();
+            }
             Action::Connect => {
                 self.close_menu();
                 return self.open_connect();

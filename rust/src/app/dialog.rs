@@ -4,7 +4,9 @@ use super::{App, Desktop, Pane, text};
 use crate::dialog::alarm::AlarmDialog;
 use crate::dialog::connect::ConnectDialog;
 use crate::dialog::recap::RecapDialog;
+use crate::dialog::search::SearchDialog;
 use crate::dialog::{Deed, Dialog, Kind, Outcome};
+use crate::job::Job;
 use crate::palette::Palette;
 use crate::picture::write_png;
 use crate::summary::{Period, year_data};
@@ -17,6 +19,7 @@ pub enum Open {
     Alarm(AlarmDialog),
     Connect(ConnectDialog),
     Recap(RecapDialog),
+    Search(Box<SearchDialog>),
 }
 
 /// What a question to the user was about.
@@ -31,11 +34,13 @@ impl Open {
             Open::Alarm(_) => Kind::Alarm,
             Open::Connect(_) => Kind::Connect,
             Open::Recap(_) => Kind::Recap,
+            Open::Search(_) => Kind::Search,
         }
     }
 
     pub fn any(&mut self) -> &mut dyn Dialog {
         match self {
+            Open::Search(d) => &mut **d,
             Open::Alarm(d) => d,
             Open::Connect(d) => d,
             Open::Recap(d) => d,
@@ -44,6 +49,7 @@ impl Open {
 
     pub fn any_ref(&self) -> &dyn Dialog {
         match self {
+            Open::Search(d) => &**d,
             Open::Alarm(d) => d,
             Open::Connect(d) => d,
             Open::Recap(d) => d,
@@ -108,6 +114,35 @@ impl<D: Desktop> App<D> {
         d.tell(status);
         close_at.into_iter().for_each(|t| d.close_at(t));
         self.redraw_dialog(Kind::Connect);
+    }
+
+    pub(super) fn open_search(&mut self) {
+        if self.raised(Kind::Search) {
+            return;
+        }
+        let ((look, pal), connected) = (self.dialog_colors(), self.lists.web.session().connected());
+        self.open(Open::Search(Box::new(SearchDialog::new(&look, pal, self.dpi, connected))), "");
+    }
+
+    fn search_window(&mut self) -> Option<&mut SearchDialog> {
+        self.dialogs.iter_mut().find_map(|d| if let Open::Search(d) = d { Some(&mut **d) } else { None })
+    }
+
+    /// Play a song that was found, or add it to the queue.
+    fn send_song(&mut self, uri: String, to_queue: bool, now: f64) {
+        let web = self.lists.web.clone();
+        let allowed = web.can_control();
+        if !allowed && !to_queue {
+            self.d.open_spotify(Some(&uri), None);
+        }
+        let Some(d) = self.search_window() else { return };
+        if !allowed {
+            d.need_permission();
+            return self.redraw_dialog(Kind::Search);
+        }
+        let sent = uri.clone();
+        let job = Job::start(move || if to_queue { web.queue_song(&sent) } else { web.play_song(&sent) });
+        d.send_with(job, uri, to_queue, now);
     }
 
     pub(super) fn open_recap(&mut self) {
@@ -214,7 +249,10 @@ impl<D: Desktop> App<D> {
             Outcome::Nothing => {}
             Outcome::Redraw => self.redraw_dialog(kind),
             Outcome::Close => self.close_dialog(kind),
-            Outcome::Do(deed) => self.do_deed(deed, now),
+            Outcome::Do(deed) => {
+                self.redraw_dialog(kind);
+                self.do_deed(deed, now);
+            }
         }
     }
 
@@ -242,6 +280,19 @@ impl<D: Desktop> App<D> {
                 if let Some(year) = self.recap().map(|d| d.year) {
                     self.ask(Asked::SaveRecap, Ask::SaveFile { name: format!("spotify-{year}.png") });
                 }
+            }
+            Deed::Search(text) => {
+                let web = self.lists.web.clone();
+                let Some(d) = self.search_window() else { return };
+                d.search_with(Job::start(move || web.search(&text)), now);
+                self.redraw_dialog(Kind::Search);
+            }
+            Deed::PlaySong(uri) => self.send_song(uri, false, now),
+            Deed::QueueSong(uri) => self.send_song(uri, true, now),
+            Deed::OpenUri(uri) => self.d.open_spotify(Some(&uri), None),
+            Deed::Reconnect => {
+                self.close_dialog(Kind::Search);
+                self.open_connect();
             }
             Deed::Dashboard => self.d.open_url("https://developer.spotify.com/dashboard"),
         }

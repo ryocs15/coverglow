@@ -41,6 +41,8 @@ pub enum Action {
     Alarm(bool),
     /// Choose the alarm's time in a window.
     AlarmTime,
+    /// Find a song on Spotify.
+    Search,
     /// Log in to Spotify, also once more.
     Connect,
     Disconnect,
@@ -61,8 +63,7 @@ pub struct Quick {
     pub icon: char,
     pub label: String,
     pub on: bool,
-    /// None: greyed out.
-    pub action: Option<Action>,
+    pub action: Action,
 }
 
 /// What stands at the right end of a row.
@@ -265,11 +266,11 @@ fn main_page(s: &MenuState) -> Vec<Row> {
     let nothing = String::new;
     vec![
         Row::Quick(vec![
-            quick(icon::SEARCH, "q_search", false, None), // stage 6
-            quick(icon::MINI, "q_mini", s.mini, Some(Action::Mini)),
-            quick(icon::LOCK, "q_lock", locked, Some(Action::Set("locked", json!(!locked)))),
-            quick(icon::SHARE, "q_share", false, Some(Action::Open(Page::Share))),
-            quick(icon::OPEN, "q_open", false, Some(Action::OpenSpotify)),
+            quick(icon::SEARCH, "q_search", false, Action::Search),
+            quick(icon::MINI, "q_mini", s.mini, Action::Mini),
+            quick(icon::LOCK, "q_lock", locked, Action::Set("locked", json!(!locked))),
+            quick(icon::SHARE, "q_share", false, Action::Open(Page::Share)),
+            quick(icon::OPEN, "q_open", false, Action::OpenSpotify),
         ]),
         s.header("mh_custom"),
         s.page(icon::LOOK, "mn_appearance", look, Page::Look),

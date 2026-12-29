@@ -1,7 +1,6 @@
 mod common;
 
 use coverglow::config::Config;
-use coverglow::draw::image::Rgba;
 use coverglow::draw::painter::Ui;
 use coverglow::draw::text::FontDirs;
 use coverglow::lang::Lang;
@@ -87,13 +86,6 @@ fn summary(r: &Row) -> Value {
     }
 }
 
-/// Make the place of the Search button empty: Python has it, here it is greyed out until stage 6.
-fn without_search(img: &mut Rgba, dpi: f64) {
-    let (w, h) = ((57.0 * dpi) as usize, (66.0 * dpi) as usize);
-    let at = (22.0 * dpi) as i32;
-    img.paste(&Rgba::new(w, h, [0; 4]), at, at);
-}
-
 #[test]
 fn every_page_matches_python() {
     let f = common::fixture("menu");
@@ -150,7 +142,7 @@ fn compare(f: &common::Fixture, c: &Value) -> Result<(), String> {
             panel.hover_at(middle(&h[1], &h[3]), middle(&h[2], &h[4]));
         }
     }
-    let (mut got, rows) = draw(&mut panel, &cfg, now);
+    let (got, rows) = draw(&mut panel, &cfg, now);
 
     let summaries: Vec<Value> = rows.iter().map(summary).collect();
     let mut want: Vec<Value> = c["rows"].as_array().unwrap().clone();
@@ -172,20 +164,14 @@ fn compare(f: &common::Fixture, c: &Value) -> Result<(), String> {
     if json!([got.pos.0, got.pos.1]) != c["pos"] {
         return Err(format!("at {:?} instead of {}", got.pos, c["pos"]));
     }
-    // the same click areas, without the one of the greyed-out Search
+    // the same click areas
     let hits: Vec<[f64; 4]> = panel.hits().iter().map(|h| h.area).collect();
-    let areas = c["hits"].as_array().unwrap().iter().filter(|h| h[0] != "q_search");
-    let want: Vec<[f64; 4]> = areas.map(|h| [1, 2, 3, 4].map(|i| num(&h[i]))).collect();
+    let want: Vec<[f64; 4]> = c["hits"].as_array().unwrap().iter().map(|h| [1, 2, 3, 4].map(|i| num(&h[i]))).collect();
     let near = |a: &[f64; 4], b: &[f64; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-9);
     if hits.len() != want.len() || !hits.iter().zip(&want).all(|(a, b)| near(a, b)) {
         return Err(format!("{} click areas instead of {}", hits.len(), want.len()));
     }
-    let mut want: Rgba = f.image(&c["out"]);
-    if c["page"] == "main" {
-        without_search(&mut want, num(&c["dpi"]));
-        without_search(&mut got.img, num(&c["dpi"]));
-    }
-    f.diff_images(&got.img, &want).map_or(Ok(()), Err)
+    f.diff(&got.img, &c["out"]).map_or(Ok(()), Err)
 }
 
 #[test]
@@ -204,7 +190,7 @@ fn a_click_gives_the_action_of_the_row() {
     draw(&mut panel);
     // window pixels: 14 is the room for the shadow; the quick buttons are 56.8 wide
     let button = |i: i32| (14 + 8 + 57 * i + 28, 14 + 8 + 20);
-    assert_eq!(panel.click(button(0).0, button(0).1), Some(None)); // Search: greyed out
+    assert_eq!(panel.click(button(0).0, button(0).1), Some(Some(Action::Search)));
     assert_eq!(panel.click(button(1).0, button(1).1), Some(Some(Action::Mini)));
     assert_eq!(panel.click(button(2).0, button(2).1), Some(Some(Action::Set("locked", json!(true)))));
     assert_eq!(panel.click(100, 14 + 8 + 66 + 26 + 10), Some(Some(Action::Open(Page::Look))));

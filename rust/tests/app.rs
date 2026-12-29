@@ -1377,6 +1377,17 @@ fn spotify(r: &Request) -> http::Answer {
     } else if url.contains("/me/player/devices") {
         let device = |id: &str, on: bool| json!({"id": id, "name": id.to_uppercase(), "type": "Speaker", "is_active": on});
         http::ok(json!({"devices": [device("pc", true), device("tv", false)]}))
+    } else if url.contains("/search?q=slow") {
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        http::ok(json!({"tracks": {"items": [track_json("Slow", "https://i.scdn.co/x")]}}))
+    } else if url.contains("/search?q=none") {
+        http::ok(json!({"tracks": {"items": []}}))
+    } else if url.contains("/search?q=broken") {
+        http::status(502)
+    } else if url.contains("/search?q=gone") {
+        http::dropped()
+    } else if url.contains("/search?") {
+        http::ok(json!({"tracks": {"items": [track_json("Found 1", "https://i.scdn.co/x"), track_json("Found 2", "https://i.scdn.co/y")]}}))
     } else if url.contains("/me/player/play") {
         http::status(404)
     } else if url.contains("lrclib.net") {
@@ -1386,6 +1397,106 @@ fn spotify(r: &Request) -> http::Answer {
     } else {
         http::ok(json!([true]))
     }
+}
+
+/// Search for this in the song search, with Enter.
+fn search_for(t: &mut Test, text: &str) {
+    t.write(Kind::Search, text);
+    t.dialog_event(Kind::Search, Event::FieldFocus(true));
+    t.dialog_event(Kind::Search, Event::Key(Key::Enter));
+}
+
+#[test]
+fn enter_searches() {
+    let (mut t, net) = online(json!({}), song("S", true));
+    t.pass(1.0);
+    t.open_menu();
+    t.choose("Search");
+    assert!(!t.menu_open() && t.w().dialogs[&Kind::Search].in_field);
+    search_for(&mut t, "  "); // empty_text_does_not_search
+    assert_eq!(net.count("/search?"), 0);
+    let small = t.w().dialogs[&Kind::Search].size;
+    search_for(&mut t, " found ");
+    assert!(t.says(Kind::Search, &en("loading")));
+    t.wait("the songs", |t| t.says(Kind::Search, "Found 2"));
+    assert_eq!((net.count("/search?q=found&type=track&limit=8"), net.count("/search?")), (1, 1));
+    assert!(!t.says(Kind::Search, &en("loading")));
+    let high = t.w().dialogs[&Kind::Search].size;
+    assert!(high.1 > small.1 + 80, "{small:?} {high:?}"); // results_make_the_window_higher
+    search_for(&mut t, "none");
+    t.wait("no songs", |t| t.says(Kind::Search, &en("s_none")));
+    assert!(t.w().dialogs[&Kind::Search].size.1 <= small.1);
+    // errors_are_shown
+    search_for(&mut t, "broken");
+    t.wait("the error", |t| t.says(Kind::Search, "(502)"));
+    search_for(&mut t, "gone");
+    t.wait("the error", |t| t.says(Kind::Search, "(?)"));
+}
+
+#[test]
+fn the_newest_search_wins() {
+    let (mut t, _) = online(json!({}), song("S", true));
+    t.pass(1.0);
+    t.event(Event::Shortcut(Shortcut::Search)); // the_search_shortcut_opens_the_window
+    search_for(&mut t, "slow");
+    search_for(&mut t, "fast");
+    t.wait("the songs", |t| t.says(Kind::Search, "Found 1"));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    t.pass(1.0);
+    assert!(t.says(Kind::Search, "Found 1") && !t.says(Kind::Search, "Slow"));
+    // a_late_answer_to_a_closed_window_is_dropped
+    search_for(&mut t, "slow");
+    t.dialog_event(Kind::Search, Event::Close);
+    t.event(Event::Shortcut(Shortcut::Search));
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    t.pass(1.0);
+    assert!(t.is_open(Kind::Search) && !t.says(Kind::Search, "Slow"));
+}
+
+#[test]
+fn without_an_account_it_offers_to_connect() {
+    let mut t = start(json!({}), song("S", true));
+    t.pass(1.0);
+    t.event(Event::Shortcut(Shortcut::Search));
+    assert!(t.says(Kind::Search, &en("s_need")));
+    search_for(&mut t, "found");
+    assert!(!t.says(Kind::Search, &en("loading")));
+    t.press(Kind::Search, &en("connect_btn"));
+    assert!(!t.is_open(Kind::Search) && t.is_open(Kind::Connect));
+}
+
+#[test]
+fn without_permission_it_offers_to_reconnect() {
+    let (mut t, net) = online(json!({"scopes": "user-read-playback-state"}), song("S", true));
+    t.pass(1.0);
+    t.event(Event::Shortcut(Shortcut::Search));
+    search_for(&mut t, "found");
+    t.wait("the songs", |t| t.says(Kind::Search, "Found 1"));
+    t.press(Kind::Search, "＋ Add to queue");
+    assert!(t.says(Kind::Search, &en("need_scope")) && t.w().opened.is_empty());
+    t.press(Kind::Search, "▶ Play");
+    assert_eq!(t.w().opened, [Some("spotify:track:Found 1".to_string())]);
+    t.pass(1.0);
+    assert_eq!(net.count("/me/player/play") + net.count("queue?uri"), 0);
+    t.press(Kind::Search, &en("connect_btn"));
+    assert!(t.says(Kind::Connect, &en("dlg_reauth")));
+}
+
+#[test]
+fn without_premium_spotify_opens_the_song() {
+    let (mut t, net) = online(json!({}), song("S", true));
+    t.pass(1.0);
+    t.event(Event::Shortcut(Shortcut::Search));
+    search_for(&mut t, "found");
+    t.wait("the songs", |t| t.says(Kind::Search, "Found 1"));
+    t.press(Kind::Search, "▶ Play"); // the made-up Spotify answers 404
+    t.wait("the refusal", |t| t.says(Kind::Search, &en("s_premium")));
+    assert_eq!(t.w().opened, [Some("spotify:track:Found 1".to_string())]);
+    assert_eq!(net.seen.lock().unwrap().iter().find(|r| r.1.ends_with("/me/player/play")).unwrap().2, r#"{"uris":["spotify:track:Found 1"]}"#);
+    // queueing_says_so
+    t.press(Kind::Search, "＋ Add to queue");
+    t.wait("the news", |t| t.says(Kind::Search, &en("s_queued")));
+    assert_eq!(net.count("queue?uri=spotify%3Atrack%3AFound+1"), 1);
 }
 
 /// Logged in, with the list switched on.

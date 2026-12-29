@@ -7,12 +7,13 @@ mod parse;
 mod session;
 
 pub use login::{Login, REDIRECT_URI, Settings};
-pub use parse::{Current, Device, Playlist, QueueItem, devices, playlists, queue};
+pub use parse::{Current, Device, FoundSong, Playlist, QueueItem, devices, found_songs, playlists, queue};
 pub use session::{SCOPES, Session, WebError};
 
 use crate::config::Config;
 use crate::log::{log, monotonic};
-use crate::net::{Http, Method, traffic};
+use crate::draw::image::Rgb;
+use crate::net::{Http, Method, query, traffic};
 use crate::store::{cache_read, cache_write};
 use crate::timing::poll_interval;
 use serde::{Serialize, de::DeserializeOwned};
@@ -445,6 +446,28 @@ impl Web {
 
     pub fn can_control(&self) -> bool {
         self.session.has("user-modify-playback-state")
+    }
+
+    // ---- search; these three take a while
+
+    pub fn search(&self, text: &str) -> Result<Vec<(FoundSong, Option<Arc<Rgb>>)>, WebError> {
+        let path = format!("/search?{}", query(&[("q", text), ("type", "track"), ("limit", "8")]));
+        let songs = found_songs(&self.session.call(Method::Get, &path, None)?);
+        Ok(thread::scope(|s| {
+            let load = |song: FoundSong| s.spawn(move || (song.cover.as_deref().and_then(|url| self.cover_now(url)), song));
+            let loads: Vec<_> = songs.into_iter().map(load).collect();
+            loads.into_iter().filter_map(|l| l.join().ok()).map(|(cover, song)| (song, cover)).collect()
+        }))
+    }
+
+    pub fn play_song(&self, uri: &str) -> Result<(), WebError> {
+        self.session.call(Method::Put, "/me/player/play", Some(&json!({"uris": [uri]}))).map(drop)
+    }
+
+    pub fn queue_song(&self, uri: &str) -> Result<(), WebError> {
+        self.session.call(Method::Post, &format!("/me/player/queue?{}", query(&[("uri", uri)])), None)?;
+        self.refresh_now();
+        Ok(())
     }
 
     // ---- likes

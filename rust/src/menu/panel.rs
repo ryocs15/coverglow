@@ -426,18 +426,11 @@ impl Panel {
             }
             let shape = self.rect(cx - 20.0, y + 6.0, cx + 20.0, y + 42.0, 14.0);
             self.painter.rr(&mut p.img, shape, color, 255);
-            let ink = match (&b.action, b.on) {
-                (None, _) => "outline",
-                (_, true) => "on_primary_container",
-                _ => "on_surface",
-            };
+            let ink = if b.on { "on_primary_container" } else { "on_surface" };
             self.icon(p, cx, y + 24.0, b.icon, 16, p.pal[ink]);
-            let ink = if b.action.is_some() { p.var } else { p.pal["outline"] };
             let at = (self.x(cx), self.x(y + 54.0));
-            self.fonts.tiny.draw(&mut p.img, at.0, at.1, &b.label, opaque(ink), Anchor::MM);
-            if let Some(action) = &b.action {
-                self.add_hit((i, n), [cx - wide / 2.0, y, cx + wide / 2.0, y + 66.0], action.clone());
-            }
+            self.fonts.tiny.draw(&mut p.img, at.0, at.1, &b.label, opaque(p.var), Anchor::MM);
+            self.add_hit((i, n), [cx - wide / 2.0, y, cx + wide / 2.0, y + 66.0], b.action.clone());
         }
     }
 

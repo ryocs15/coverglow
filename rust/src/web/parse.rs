@@ -91,8 +91,7 @@ fn queue_item(it: &Value) -> QueueItem {
         let own = pictures(&it["images"]);
         (text(&show["name"]), if own.is_empty() { pictures(&show["images"]) } else { own })
     } else {
-        let artists: Vec<_> = list(&it["artists"]).iter().map(|a| text(&a["name"])).collect();
-        (artists.join(", "), pictures(&it["album"]["images"]))
+        (artists(it), pictures(&it["album"]["images"]))
     };
     // the 300 px one: it is also shown large at once when the row is picked
     let pic = pics.iter().find(|(w, _)| w.unwrap_or(0) >= 200).or(pics.last());
@@ -118,6 +117,35 @@ pub fn playlists(reply: &Value) -> Vec<Playlist> {
         })
     };
     list(&reply["items"]).iter().filter_map(playlist).collect()
+}
+
+/// A song from Spotify's search.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FoundSong {
+    pub uri: String,
+    pub name: String,
+    pub artist: String,
+    pub secs: f64,
+    /// Address of the smallest one.
+    pub cover: Option<String>,
+}
+
+fn artists(song: &Value) -> String {
+    let names: Vec<_> = list(&song["artists"]).iter().map(|a| text(&a["name"])).collect();
+    names.join(", ")
+}
+
+pub fn found_songs(reply: &Value) -> Vec<FoundSong> {
+    let song = |s: &Value| {
+        Some(FoundSong {
+            uri: uri(&s["uri"])?,
+            name: text(&s["name"]),
+            artist: artists(s),
+            secs: s["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0,
+            cover: pictures(&s["album"]["images"]).first().map(|(_, url)| url.to_string()),
+        })
+    };
+    list(&reply["tracks"]["items"]).iter().filter_map(song).collect()
 }
 
 pub fn devices(reply: &Value) -> Vec<Device> {
