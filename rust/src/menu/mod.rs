@@ -132,7 +132,7 @@ pub const KEYS: [(&str, &str); 7] = [
 const SIZES: [(&str, f64); 4] = [("size_s", 0.75), ("size_m", 0.85), ("size_n", 1.0), ("size_l", 1.15)];
 
 /// Segoe Fluent Icons.
-mod icon {
+pub mod icon {
     pub const SEARCH: char = '\u{E721}';
     pub const MINI: char = '\u{E73F}';
     pub const LOCK: char = '\u{E72E}';

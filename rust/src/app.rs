@@ -109,6 +109,8 @@ pub trait Desktop {
     /// The folder this app is installed in. None: a dev build, which never updates itself and
     /// never starts with Windows.
     fn installed(&self) -> Option<PathBuf>;
+    /// Start the installer: its path and arguments. It ends this app, and starts the new one.
+    fn run_installer(&mut self, args: &[String]) -> std::io::Result<()>;
     fn startup(&self) -> bool;
     /// Start with Windows, or don't.
     fn set_startup(&mut self, on: bool);
@@ -199,6 +201,8 @@ pub struct App<D> {
     account: account::Account,
     /// How to log in (tests use another port).
     pub login: Settings,
+    /// Where a new version is downloaded to (tests use another folder).
+    pub update_folder: PathBuf,
     /// Of everything shown, in logical pixels.
     height: f64,
 
@@ -343,6 +347,7 @@ impl<D: Desktop> App<D> {
             lists: list::Lists::new(&paths, &cfg, http),
             account: account::Account::new(now),
             login: Settings::default(),
+            update_folder: std::env::temp_dir().join("Coverglow-update"),
             height: widget.height(None),
             sound: Sound::new(&cfg),
             toast: toast::Toast::default(),

@@ -77,6 +77,10 @@ struct World {
     menu_lost_focus: bool,
     /// The folder it is installed in; None: a dev build.
     installed: Option<std::path::PathBuf>,
+    /// How the installer was started, and the settings and stats on disk at that moment.
+    installs: Vec<(Vec<String>, Value, Value)>,
+    install_fails: bool,
+    data: std::path::PathBuf,
     /// Does it start with Windows?
     startup: bool,
     on_top: Option<bool>,
@@ -179,6 +183,13 @@ impl Desktop for Fake {
     }
     fn installed(&self) -> Option<std::path::PathBuf> {
         self.0.borrow().installed.clone()
+    }
+    fn run_installer(&mut self, args: &[String]) -> std::io::Result<()> {
+        let mut w = self.0.borrow_mut();
+        let file = |name: &str| read_json(&w.data.join(name)).unwrap_or(Value::Null);
+        let on_disk = (args.to_vec(), file("config.json"), file("stats.json"));
+        w.installs.push(on_disk);
+        if w.install_fails { Err(std::io::ErrorKind::PermissionDenied.into()) } else { Ok(()) }
     }
     fn startup(&self) -> bool {
         self.0.borrow().startup
@@ -2441,8 +2452,10 @@ fn release(tag: &str) -> Value {
 
 /// The installed app; GitHub's answers can be changed.
 fn installed(http: Arc<FakeHttp>) -> Test {
-    let t = start_online(tempfile::tempdir().unwrap(), json!({}), song("S", true), http);
+    let mut t = start_online(tempfile::tempdir().unwrap(), json!({}), song("S", true), http);
     t.set().installed = Some(r"C:\Apps\Coverglow".into());
+    t.set().data = t.dir.path().into();
+    t.app.update_folder = t.dir.path().join("update");
     t
 }
 
@@ -2510,4 +2523,71 @@ fn start_with_windows_can_be_switched() {
         assert_eq!((t.w().startup, t.cfg("startup")), (on, json!(on)));
         assert_eq!(read_json(&t.dir.path().join("config.json")).unwrap()["startup"], on);
     }
+}
+
+/// GitHub with the release, and this download.
+fn github(file: fn() -> http::Answer) -> Arc<FakeHttp> {
+    FakeHttp::new(move |r| if r.url.contains(LATEST) { http::ok(release("v99.0.0")) } else { file() })
+}
+
+fn choose_update(t: &mut Test) {
+    t.open_menu();
+    t.wait("the update", |t| t.app.menu_row(ROW).is_some());
+    t.choose(ROW);
+    assert!(!t.menu_open());
+}
+
+#[test]
+fn a_click_installs_the_update() {
+    let http = github(|| Ok(b"installer".to_vec()));
+    let mut t = installed(http.clone());
+    t.pass(5.0); // some listening that isn't saved yet
+    t.app.config().set("scale", json!(0.95)); // nor is this
+    choose_update(&mut t);
+    t.wait("the installer", |t| !t.w().installs.is_empty());
+    assert_eq!(t.app.last_message(), en("upd_inst"));
+    let file = t.dir.path().join("update").join("CoverglowSetup-v99.0.0.exe");
+    let (args, config, stats) = t.w().installs[0].clone();
+    assert_eq!(args[0], file.to_str().unwrap());
+    assert_eq!(std::fs::read(&file).unwrap(), b"installer");
+    for arg in ["/VERYSILENT", "/RELAUNCH=1", r"/DIR=C:\Apps\Coverglow", "/ALLUSERS"] {
+        assert!(args.iter().any(|a| a == arg), "{arg} in {args:?}");
+    }
+    // everything_is_saved_before_the_installer_starts: it ends the app by force
+    assert_eq!(config["scale"], 0.95);
+    assert!(stats.to_string().contains("Nova Harbor"), "{stats}");
+    // a_second_click_does_nothing, until it is clear that it didn't start
+    assert!(!t.app.quitting());
+    choose_update(&mut t);
+    t.now += 100.0;
+    t.pass(1.0);
+    assert_eq!((t.w().installs.len(), http.count("CoverglowSetup")), (1, 1));
+    t.now += 30.0;
+    t.pass(1.0);
+    choose_update(&mut t);
+    t.wait("the installer again", |t| t.w().installs.len() == 2);
+}
+
+#[test]
+fn a_failed_download_says_so() {
+    let http = github(|| Ok(b"something else".to_vec()));
+    let mut t = installed(http.clone());
+    choose_update(&mut t);
+    t.wait("the message", |t| t.app.last_message() == en("upd_fail"));
+    choose_update(&mut t); // the row works again at once
+    t.wait("another download", |_| http.count("CoverglowSetup") == 2);
+    assert!(t.w().installs.is_empty());
+}
+
+#[test]
+fn a_refused_installer_changes_nothing() {
+    let mut t = installed(github(|| Ok(b"installer".to_vec())));
+    t.set().install_fails = true;
+    choose_update(&mut t);
+    t.wait("the message", |t| t.app.last_message() == en("upd_fail"));
+    t.pass(5.0);
+    assert!(!t.app.quitting());
+    t.set().install_fails = false;
+    choose_update(&mut t);
+    t.wait("the installer", |t| t.w().installs.len() == 2);
 }

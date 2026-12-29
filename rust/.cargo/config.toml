@@ -1,0 +1,3 @@
+# the Visual C++ runtime goes into the exe: many PCs don't have it
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

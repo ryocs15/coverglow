@@ -5,6 +5,7 @@ use coverglow::net::Request;
 use coverglow::update::*;
 use http::FakeHttp;
 use serde_json::{Value, json};
+use sha2::Digest;
 
 fn asset() -> Value {
     json!({"name": "CoverglowSetup.exe", "size": 3, "digest": "sha256:ABC",
@@ -41,9 +42,12 @@ fn update_without_a_digest_is_not_offered() {
 
 #[test]
 fn version_compare_and_installer_in_sync() {
-    // the Coverglow.iss half comes with the installer (stage 7)
     assert!(version_tuple("v1.10.0") > version_tuple("1.9.3"));
-    assert_eq!(version_tuple("v2.0.0"), version_tuple(APP_VERSION));
+    let read = |name: &str| std::fs::read_to_string(name).unwrap();
+    assert!(read("../Coverglow.iss").contains(&format!("#define AppVersion \"{APP_VERSION}\"")), "bump AppVersion in Coverglow.iss");
+    // the exe's own version: twice as numbers, twice as text
+    let (rc, numbers) = (read("coverglow.rc"), format!("VERSION {},0", APP_VERSION.replace('.', ",")));
+    assert_eq!([rc.matches(&numbers).count(), rc.matches(&format!("Version\", \"{APP_VERSION}\"")).count()], [2, 2], "bump coverglow.rc");
 }
 
 #[test]
@@ -77,4 +81,56 @@ fn an_odd_answer_is_no_update() {
         assert!(!matches!(latest_release(&*net), Ok(Some(_))), "{odd}");
     }
     assert!(latest_release(&*FakeHttp::new(|_| http::status(403))).is_err());
+}
+
+/// Download these bytes, listed with this size and the digest of "installer". Returns what is in the folder then.
+fn download(answer: fn() -> http::Answer, size: u64, tag: &str) -> (bool, Vec<(String, Vec<u8>)>) {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Coverglow-update");
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("CoverglowSetup-v1.exe"), "old").unwrap();
+    let sha256 = hex::encode(sha2::Sha256::digest(b"installer"));
+    let u = Update { tag: tag.into(), url: format!("{UPDATE_PREFIX}{tag}/CoverglowSetup.exe"), size, sha256 };
+    let url = u.url.clone();
+    let net = FakeHttp::new(move |r: &Request| {
+        assert_eq!(r.url, url);
+        answer()
+    });
+    let path = download_update(&*net, &u, &folder);
+    let files = std::fs::read_dir(&folder).unwrap().map(|f| f.unwrap().path());
+    let files: Vec<_> = files.map(|p| (p.file_name().unwrap().to_string_lossy().into_owned(), std::fs::read(&p).unwrap())).collect();
+    if let Ok(path) = &path {
+        assert_eq!(path.parent(), Some(&*folder));
+        assert!(path.exists());
+    }
+    (path.is_ok(), files)
+}
+
+#[test]
+fn downloaded_update_must_match_the_listed_digest() {
+    let good = || Ok(b"installer".to_vec());
+    // the old one is gone
+    assert_eq!(download(good, 9, "v99.0.0"), (true, vec![("CoverglowSetup-v99.0.0.exe".into(), b"installer".to_vec())]));
+    assert!(download(good, 0, "v99.0.0").0); // no size listed
+}
+
+#[test]
+fn a_download_that_differs_is_thrown_away() {
+    let bad: [(fn() -> http::Answer, u64); 6] = [
+        (|| Ok(b"Installer".to_vec()), 9),
+        (|| Ok(b"install".to_vec()), 9),
+        (|| Ok(b"installer and more".to_vec()), 9),
+        (|| Ok(b"installer".to_vec()), 10),
+        (|| Ok(b"<html>Sign in to this Wi-Fi</html>".to_vec()), 9),
+        (http::dropped, 9),
+    ];
+    for (i, (answer, size)) in bad.into_iter().enumerate() {
+        assert_eq!(download(answer, size, "v99.0.0"), (false, vec![]), "{i}");
+    }
+}
+
+#[test]
+fn a_tag_cannot_leave_the_folder() {
+    let (ok, files) = download(|| Ok(b"installer".to_vec()), 9, r"v9/../..\x:y");
+    assert!(ok && files.len() == 1, "{files:?}");
 }

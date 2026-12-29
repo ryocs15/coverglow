@@ -1,7 +1,11 @@
-//! Finding a newer release on GitHub, and the installer's command line.
+//! Finding a newer release on GitHub, downloading its installer, and the installer's command line.
 
 use crate::net::{Http, NetError, Request, read};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::io::{Error, Result as IoResult};
+use std::path::{Path, PathBuf};
+use std::fs;
 use std::time::Duration;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -46,6 +50,25 @@ pub fn latest_release(http: &dyn Http) -> Result<Option<Update>, NetError> {
     r.timeout = Duration::from_secs(10);
     let release = serde_json::from_slice(&read(http, &r)?).map_err(|e| NetError::Other(e.to_string()))?;
     Ok(pick_update(&release, APP_VERSION))
+}
+
+/// Download the installer into the folder, alone. An error if it isn't the file that GitHub listed;
+/// nothing is written then.
+pub fn download_update(http: &dyn Http, u: &Update, folder: &Path) -> IoResult<PathBuf> {
+    fs::create_dir_all(folder)?;
+    for old in fs::read_dir(folder)?.flatten() {
+        let _ = fs::remove_file(old.path());
+    }
+    let mut r = Request::get(u.url.clone());
+    r.timeout = Duration::from_secs(600);
+    let file = read(http, &r).map_err(|e| Error::other(e.to_string()))?;
+    if (u.size > 0 && file.len() as u64 != u.size) || hex::encode(Sha256::digest(&file)) != u.sha256 {
+        return Err(Error::other(format!("download check failed: {} bytes", file.len())));
+    }
+    let tag: String = u.tag.chars().filter(|c| c.is_ascii_alphanumeric() || ".-".contains(*c)).collect();
+    let path = folder.join(format!("CoverglowSetup-{tag}.exe"));
+    fs::write(&path, file)?;
+    Ok(path)
 }
 
 /// Silent install over this copy: same folder, same scope (per-user installs live under

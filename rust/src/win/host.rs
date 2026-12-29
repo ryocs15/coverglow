@@ -16,9 +16,11 @@ use crate::picture::write_png;
 use crate::player::TrackState;
 use crate::sound::Clock;
 use crate::volume::{AppVolume, CoreAudio};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Threading::DETACHED_PROCESS;
 use windows::core::Result;
 
 pub struct Host {
@@ -302,6 +304,11 @@ impl Desktop for Host {
     fn installed(&self) -> Option<PathBuf> {
         let exe = std::env::current_exe().ok().filter(|_| cfg!(feature = "real-data"))?;
         exe.parent().map(Path::to_path_buf)
+    }
+
+    fn run_installer(&mut self, args: &[String]) -> std::io::Result<()> {
+        let mut command = std::process::Command::new(&args[0]);
+        command.args(&args[1..]).creation_flags(DETACHED_PROCESS.0).spawn().map(|_| ())
     }
 
     fn startup(&self) -> bool {

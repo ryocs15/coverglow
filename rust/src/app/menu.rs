@@ -315,7 +315,10 @@ impl<D: Desktop> App<D> {
                 self.cfg.save();
                 self.d.set_startup(on);
             }
-            Action::Update => return self.close_menu(),
+            Action::Update => {
+                self.close_menu();
+                return self.install_update(now);
+            }
         }
         self.render(now);
         self.draw_menu(now);

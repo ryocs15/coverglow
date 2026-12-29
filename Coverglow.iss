@@ -1,8 +1,7 @@
-﻿; Installer for dist\Coverglow.exe (build the exe first). Inno Setup 6:
-;   ISCC Coverglow.iss  ->  dist\CoverglowSetup.exe
+﻿; Installer for dist\Coverglow.exe  ->  dist\CoverglowSetup.exe. rust\tools\release.ps1 builds both.
 ; Settings and stats live in %APPDATA%\Coverglow, not in the install folder.
 
-#define AppVersion "1.4.1"
+#define AppVersion "2.0.0"
 
 [Setup]
 AppId={{52846197-9AA4-4AF0-962C-FC389C3B927B}
@@ -38,6 +37,10 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 
 [Files]
 Source: "dist\Coverglow.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "LICENSE"; DestDir: "{app}\licenses"; DestName: "Coverglow.txt"; Flags: ignoreversion
+Source: "fonts\*-OFL.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "rust\vendor\freetype\FTL.TXT"; DestDir: "{app}\licenses"; DestName: "FreeType.txt"; Flags: ignoreversion
+Source: "rust\THIRD-PARTY.md"; DestDir: "{app}\licenses"; DestName: "Third-party.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Coverglow"; Filename: "{app}\Coverglow.exe"
