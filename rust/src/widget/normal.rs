@@ -35,7 +35,7 @@ impl Widget {
     /// card), and what can be clicked.
     pub fn base(&mut self, view: &View, size: (usize, usize)) -> (Rgba, Vec<HitBox>) {
         let mut c = Canvas { img: Rgba::new(size.0, size.1, [0; 4]), hits: Vec::new() };
-        let (w, h, r) = (self.x(W), self.x(MAIN_H), self.x(28.0));
+        let (w, h, r) = (self.x(W), self.x(MAIN_H), self.x(CARD_R));
         self.card(&mut c.img, Shape::rect(0.0, 0.0, w, h, r));
         self.cover(&mut c, view);
         let live = matches!(view.track, Track::Live(_));

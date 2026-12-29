@@ -652,6 +652,21 @@ def links(px):
     return out
 
 
+@part
+def defaults(px):
+    """The settings App.__init__ starts with (lang depends on Windows)."""
+    import ast
+    import inspect
+    import textwrap
+    tree, out = ast.parse(textwrap.dedent(inspect.getsource(s.App.__init__))), {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "setdefault":
+            key = ast.literal_eval(n.args[0])
+            if key != "lang":
+                out[key] = ast.literal_eval(n.args[1])
+    return out
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["sheet"]:
         sheet(sys.argv[2])

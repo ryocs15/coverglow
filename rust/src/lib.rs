@@ -21,3 +21,4 @@ pub mod volume;
 pub mod win;
 pub mod picture;
 pub mod seed_dev;
+pub mod app;
