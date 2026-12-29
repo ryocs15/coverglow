@@ -79,6 +79,62 @@ def ft(px):
     return out
 
 
+def noise(rnd, w, h, mode, alphas=(0, 255)):
+    """Random pixels; a third each: fully transparent, opaque, anything between."""
+    n = len(mode)
+    px = []
+    for _ in range(w * h):
+        p = [rnd.randint(0, 255) for _ in range(n)]
+        if mode in ("RGBA", "L"):
+            p[-1] = rnd.choice((alphas[0], alphas[1], p[-1]))
+        px.append(tuple(p) if n > 1 else p[0])
+    img = Image.new(mode, (w, h))
+    img.putdata(px)
+    return img
+
+
+@part
+def image(px):
+    """Pasting, compositing and channel maths."""
+    rnd, out = random.Random(2), []
+    for i in range(24):
+        w, h = (1, 1) if i == 0 else (rnd.randint(1, 40), rnd.randint(1, 30))
+        sw, sh = (w, h) if i % 3 == 0 else (rnd.randint(1, 30), rnd.randint(1, 30))
+        x, y = rnd.randint(-10, 25), rnd.randint(-10, 20)
+        a, b = noise(rnd, w, h, "RGBA"), noise(rnd, sw, sh, "RGBA")
+        m, m2 = noise(rnd, sw, sh, "L"), noise(rnd, sw, sh, "L")
+        rgb = noise(rnd, w, h, "RGB")
+        ink = tuple(rnd.randint(0, 255) for _ in range(3)) + (rnd.choice((255, 200)),)
+        res = {}
+
+        def on_a(f):
+            c = a.copy()
+            f(c)
+            return px.add(c)
+        res["composite"] = on_a(lambda c: c.alpha_composite(b, (x, y)))
+        res["paste"] = on_a(lambda c: c.paste(b, (x, y)))
+        res["paste_masked"] = on_a(lambda c: c.paste(b, (x, y), m))
+        d = a.copy()
+        ImageDraw.Draw(d).draw.draw_bitmap((x, y), m.im, ImageDraw.Draw(d)._getink(ink)[0])
+        res["fill_mask"] = px.add(d)
+        res["crop"] = px.add(a.crop((x, y, x + sw, y + sh)))
+        res["crop_rgb"] = px.add(rgb.crop((x, y, x + sw, y + sh)))
+        solid = Image.new("RGBA", (sw, sh), ink[:3] + (255,))
+        solid.putalpha(m)
+        res["solid"] = px.add(solid)
+        res["alpha"] = px.add(a.getchannel("A"))
+        res["rgba"] = px.add(rgb.convert("RGBA"))
+        a2, rgb2 = noise(rnd, w, h, "RGBA"), noise(rnd, w, h, "RGB")
+        for t in (0.45, 0.5, 0.58):
+            res[f"blend {t}"] = px.add(Image.blend(a, a2, t))
+            res[f"blend_rgb {t}"] = px.add(Image.blend(rgb, rgb2, t))
+        res["multiply"], res["lighter"] = px.add(ImageChops.multiply(m, m2)), px.add(ImageChops.lighter(m, m2))
+        res["subtract"], res["invert"] = px.add(ImageChops.subtract(m, m2)), px.add(ImageChops.invert(m))
+        out.append({"a": px.add(a), "b": px.add(b), "m": px.add(m), "m2": px.add(m2), "rgb": px.add(rgb),
+                    "a2": px.add(a2), "rgb2": px.add(rgb2), "x": x, "y": y, "ink": ink, "out": res})
+    return out
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     for name in sys.argv[1:] or PARTS:

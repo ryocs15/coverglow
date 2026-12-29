@@ -2,3 +2,4 @@
 //! helpers on top.
 
 pub mod ft;
+pub mod image;
