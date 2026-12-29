@@ -12,3 +12,4 @@ pub mod palette;
 pub mod lyrics;
 pub mod stats;
 pub mod import;
+pub mod draw;

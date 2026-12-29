@@ -29,3 +29,10 @@ windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cr
 
 [dev-dependencies]
 tempfile = "3"
+
+[build-dependencies]
+cc = "1"
+
+# the drawing tests compare millions of pixels
+[profile.test]
+opt-level = 2

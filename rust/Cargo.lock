@@ -99,6 +99,7 @@ name = "coverglow"
 version = "2.0.0"
 dependencies = [
  "base64",
+ "cc",
  "chrono",
  "hex",
  "indexmap",
