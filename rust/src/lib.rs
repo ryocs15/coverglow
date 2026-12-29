@@ -27,3 +27,4 @@ pub mod app;
 pub mod menu;
 pub mod share;
 pub mod sound;
+pub mod web;
