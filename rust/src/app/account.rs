@@ -8,8 +8,6 @@ use crate::widget::{Message, icon as sign};
 use chrono::Local;
 use std::sync::{Arc, Mutex};
 
-const PERSON: char = '\u{E77B}';
-
 pub(super) struct Account {
     /// The page to log in, as soon as the login's thread is ready for it.
     page: Arc<Mutex<Option<String>>>,
@@ -28,24 +26,14 @@ impl Account {
 impl<D: Desktop> App<D> {
     // ---- logging in
 
-    /// Say something about the account.
-    fn tell_account(&mut self, text: String, seconds: f64, now: f64) {
-        let fullscreen = self.d.fullscreen();
-        self.say(Message { icon: PERSON, text, ..Message::default() }, seconds, fullscreen, now);
-    }
-
     /// Ask for the user's yes in the browser.
-    pub(super) fn connect(&mut self, now: f64) {
-        let client_id = text(&self.cfg, "client_id");
-        if client_id.trim().len() < 16 {
-            return self.tell_account(self.t("dlg_invalid"), 5.0, now);
-        }
-        self.tell_account(self.t("auth_wait"), 6.0, now);
-        self.account.told = Some(Login::Waiting);
+    pub(super) fn start_login(&mut self, client_id: &str, now: f64) {
         let page = self.account.page.clone();
-        self.lists.web.start_login(&client_id, self.login, move |url| {
+        self.lists.web.start_login(client_id, self.login, move |url| {
             *page.lock().unwrap_or_else(|e| e.into_inner()) = Some(url.into());
         });
+        self.account.told = None;
+        self.follow_login(now);
     }
 
     /// Each tick: open the login's page, and tell how it ended.
@@ -59,14 +47,16 @@ impl<D: Desktop> App<D> {
             return;
         }
         self.account.told = state.clone();
-        let text = match state {
+        let text = match state.clone() {
             Some(Login::Done) => self.t("dlg_ok"),
             Some(Login::PortTaken) => self.t("auth_port"),
             Some(Login::Denied) => self.t("auth_denied"),
             Some(Login::TokenFailed(why)) => crate::lang::t_in(self.look().lang, "auth_token", &[("e", &why)]),
-            Some(Login::Waiting) | None => return,
+            Some(Login::Waiting) => self.t("auth_wait"),
+            None => return,
         };
-        self.tell_account(text, 5.0, now);
+        let done = state == Some(Login::Done);
+        self.tell_connect(text, done.then_some(now + 0.9));
     }
 
     // ---- likes and devices
@@ -77,9 +67,9 @@ impl<D: Desktop> App<D> {
     }
 
     /// Like the song, or no longer. False: Spotify hasn't told yet which one it is.
-    pub(super) fn like(&mut self, now: f64) -> bool {
+    pub(super) fn like(&mut self) -> bool {
         if !self.lists.web.can_like() {
-            self.connect(now);
+            self.open_connect();
             return true;
         }
         self.lists.web.toggle_like(&self.player.st.title)
@@ -91,7 +81,7 @@ impl<D: Desktop> App<D> {
             return;
         }
         let ready = self.lists.web.can_like();
-        let known = self.like(now);
+        let known = self.like();
         if !ready {
             return;
         }
@@ -110,11 +100,11 @@ impl<D: Desktop> App<D> {
         }
     }
 
-    pub(super) fn transfer(&mut self, device: &str, now: f64) {
+    pub(super) fn transfer(&mut self, device: &str) {
         if self.lists.web.can_control() {
             self.lists.web.transfer(device);
         } else {
-            self.connect(now);
+            self.open_connect();
         }
     }
 

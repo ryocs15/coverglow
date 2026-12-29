@@ -1080,8 +1080,8 @@ impl<D: Desktop> App<D> {
             // off, the list, this song
             Hit::Repeat => self.d.send(Command::Repeat([2, 0, 1][st.repeat.min(2) as usize])),
             Hit::Artist | Hit::Album => self.open_page(hit),
-            Hit::Like => _ = self.like(now),
-            Hit::Connect => self.connect(now),
+            Hit::Like => _ = self.like(),
+            Hit::Connect => self.open_connect(),
             Hit::Seek => {}
             _ => self.act_list(hit, now),
         }

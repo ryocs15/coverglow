@@ -1,6 +1,7 @@
 //! Normal windows with a title bar. Their content is one picture, drawn in the widget's design.
 
 pub mod alarm;
+pub mod connect;
 pub mod sheet;
 
 use crate::draw::image::Rgba;
@@ -24,6 +25,7 @@ fn inside([x0, y0, x1, y1]: Area, x: i32, y: i32) -> bool {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Alarm,
+    Connect,
 }
 
 /// What only the app can do.
@@ -31,6 +33,11 @@ pub enum Kind {
 pub enum Deed {
     /// "07:30"
     SaveAlarm { on: bool, time: String },
+    /// With this Client ID.
+    Connect(String),
+    CopyRedirect,
+    /// Open Spotify's page for developers.
+    Dashboard,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +89,14 @@ pub trait Dialog {
     }
     fn wake(&mut self, _now: f64) -> Outcome {
         Outcome::Nothing
+    }
+    /// Every text on it, line by line (tests).
+    fn texts(&self) -> Vec<&str> {
+        Vec::new()
+    }
+    /// The middle of a button or link with this text (tests).
+    fn place_of(&self, _text: &str) -> Option<(i32, i32)> {
+        None
     }
 }
 

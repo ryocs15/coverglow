@@ -122,6 +122,22 @@ impl<A: Copy + PartialEq> Sheet<A> {
         (right - x, high)
     }
 
+    /// The last row, from y on: a text at the left (and its widest line), buttons at the right. `wide` is
+    /// the width of everything above; the window gets its size.
+    pub fn footer(&mut self, kit: &mut Kit, y: i32, wide: i32, (status, wrap): (&str, Option<i32>), gap: i32, buttons: &[(&str, Button, A)]) {
+        let n = self.items.len();
+        let (status_w, status_h) = self.text(kit, (PAD.0, y), status, (9, false), kit.pal["on_surface_variant"], wrap);
+        let sizes: Vec<_> = buttons.iter().map(|(text, kind, _)| kit.button_size(text, *kind)).collect();
+        let buttons_w = sizes.iter().map(|s| s.0 + gap).sum::<i32>();
+        let buttons_h = sizes.iter().map(|s| s.1).max().unwrap_or(0);
+        let (wide, high) = (wide.max(status_w + buttons_w), buttons_h.max(status_h));
+        for v in [1, 3] {
+            self.items[n].0[v] += (high - status_h) / 2;
+        }
+        self.buttons_from_right(kit, (PAD.0 + wide, y + (high - buttons_h) / 2), gap, buttons);
+        self.size = ((wide + 2 * PAD.0) as usize, (y + high + PAD.1) as usize);
+    }
+
     pub fn picture(&mut self, (x, y): (i32, i32), img: Rc<Rgba>) {
         self.items.push(([x, y, x + img.w as i32, y + img.h as i32], What::Picture(img)));
     }
@@ -194,6 +210,22 @@ impl<A: Copy + PartialEq> Sheet<A> {
             }
             _ => None,
         })
+    }
+
+    /// The middle of the first button or link with this text (tests).
+    pub fn place_of_text(&self, wanted: &str) -> Option<(i32, i32)> {
+        self.items.iter().find_map(|(area, what)| {
+            let same = match what {
+                What::Link { lines, .. } => lines.join(" ") == wanted,
+                What::Button { text, .. } => text == wanted,
+                _ => false,
+            };
+            same.then_some(((area[0] + area[2]) / 2, (area[1] + area[3]) / 2))
+        })
+    }
+
+    pub fn in_field(&self) -> bool {
+        self.focus == Some(Stop::Field)
     }
 
     /// Every text, line by line (tests).

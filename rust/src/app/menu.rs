@@ -235,11 +235,11 @@ impl<D: Desktop> App<D> {
             }
             Action::Connect => {
                 self.close_menu();
-                return self.connect(now);
+                return self.open_connect();
             }
             Action::Transfer(id) => {
                 self.close_menu();
-                return self.transfer(&id, now);
+                return self.transfer(&id);
             }
             Action::ShareLink => {
                 self.close_menu();

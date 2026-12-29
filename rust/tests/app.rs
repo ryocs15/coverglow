@@ -13,7 +13,7 @@ use coverglow::store::read_json;
 use coverglow::win::desktop::{Monitor, Rect};
 use coverglow::app::dialog::Open;
 use coverglow::dialog::alarm::Spot;
-use coverglow::dialog::{Field, Kind};
+use coverglow::dialog::{Dialog, Field, Kind};
 use coverglow::palette::Rgb as Color;
 use coverglow::win::hotkeys::Shortcut;
 use coverglow::win::window::{Event, Key};
@@ -404,6 +404,43 @@ impl Test {
             std::thread::sleep(std::time::Duration::from_millis(5));
             self.pass(0.05);
         }
+    }
+
+    // ---- the windows with a title bar
+
+    fn dialog_event(&mut self, kind: Kind, e: Event) {
+        self.app.event(Pane::Dialog(kind), e, self.now);
+    }
+
+    fn dialog(&self, kind: Kind) -> &dyn Dialog {
+        self.app.windows().iter().find(|d| d.kind() == kind).expect("it is open").any_ref()
+    }
+
+    fn is_open(&self, kind: Kind) -> bool {
+        let open = self.app.windows().iter().any(|d| d.kind() == kind);
+        assert_eq!(open, self.w().dialogs.contains_key(&kind));
+        open
+    }
+
+    /// Is this text on the window? A wrapped one counts too.
+    fn says(&self, kind: Kind, text: &str) -> bool {
+        self.dialog(kind).texts().join(" ").contains(&text.replace('\n', " "))
+    }
+
+    /// Click the window's button or link with this text.
+    fn press(&mut self, kind: Kind, text: &str) {
+        let place = self.dialog(kind).place_of(text);
+        let (x, y) = place.unwrap_or_else(|| panic!("no {text} on {:?}", self.dialog(kind).texts()));
+        self.dialog_event(kind, Event::Press { x, y, screen: (0, 0) });
+        if self.is_open(kind) {
+            self.dialog_event(kind, Event::Release { x, y });
+        }
+    }
+
+    /// Write this into the window's field.
+    fn write(&mut self, kind: Kind, text: &str) {
+        self.set().dialogs.get_mut(&kind).unwrap().field = Some(text.into());
+        self.dialog_event(kind, Event::Typed);
     }
 
     fn cfg(&self, key: &str) -> Value {
@@ -1609,22 +1646,34 @@ fn connecting_opens_the_browser_and_tells_how_it_went() {
     t.app.login = Settings { port, patience: std::time::Duration::from_secs(20) };
     t.pass(1.0);
     t.click_on(Hit::Connect);
-    assert_eq!(t.app.last_message(), en("auth_wait"));
+    assert_eq!(t.w().dialogs[&Kind::Connect].title, en("dlg_title"));
+    assert_eq!(t.w().dialogs[&Kind::Connect].field.as_deref(), Some("0123456789abcdef")); // the_client_id_is_filled_in
+    assert!(!t.says(Kind::Connect, &en("dlg_reauth")));
+    t.press(Kind::Connect, &en("dlg_connect"));
+    assert!(t.says(Kind::Connect, &en("auth_wait")));
     t.wait("the page", |t| t.w().browser.len() == 1);
     let state = t.w().browser[0].split("state=").nth(1).unwrap().split('&').next().unwrap().to_string();
     let visit = |path: String| Net::new().send(&Request::get(format!("http://127.0.0.1:{port}{path}"))).unwrap();
     visit(format!("/callback?error=access_denied&state={state}"));
-    t.wait("the refusal", |t| t.app.last_message() == en("auth_denied"));
+    t.wait("the refusal", |t| t.says(Kind::Connect, &en("auth_denied")));
+    t.dialog_event(Kind::Connect, Event::Key(Key::Escape));
+    assert!(!t.is_open(Kind::Connect));
 
     // once more, from the menu
     t.open_menu();
     t.choose(&en("mn_account"));
     t.choose(&en("m_connect"));
     assert!(!t.menu_open());
+    t.dialog_event(Kind::Connect, Event::FieldFocus(true));
+    t.dialog_event(Kind::Connect, Event::Key(Key::Enter)); // enter_connects
     t.wait("the page again", |t| t.w().browser.len() == 2);
     let state = t.w().browser[1].split("state=").nth(1).unwrap().split('&').next().unwrap().to_string();
     visit(format!("/callback?code=c&state={state}"));
-    t.wait("the good end", |t| t.app.last_message() == en("dlg_ok"));
+    t.wait("the good end", |t| t.says(Kind::Connect, &en("dlg_ok")));
+    t.pass(0.7);
+    assert!(t.is_open(Kind::Connect));
+    t.pass(0.3);
+    assert!(!t.is_open(Kind::Connect));
     t.wait("the queue", |t| t.app.place_of(Hit::Row(0)).is_some());
     t.open_menu();
     t.choose(&en("mn_account"));
@@ -1634,13 +1683,65 @@ fn connecting_opens_the_browser_and_tells_how_it_went() {
 }
 
 #[test]
-fn connecting_without_a_client_id_says_so() {
+fn a_short_client_id_is_refused() {
     let mut t = start(json!({"show_queue": true}), song("S", true));
+    t.app.login = Settings { port: 0, ..Settings::default() };
     t.pass(1.0);
     t.click_on(Hit::Connect);
-    assert_eq!(t.app.last_message(), en("dlg_invalid"));
+    for text in ["", "  0123456789abcde  "] {
+        t.write(Kind::Connect, text);
+        t.press(Kind::Connect, &en("dlg_connect"));
+        assert!(t.says(Kind::Connect, &en("dlg_invalid")));
+    }
     t.pass(1.0);
     assert!(t.w().browser.is_empty());
+    t.write(Kind::Connect, " 0123456789abcdef\n");
+    t.press(Kind::Connect, &en("dlg_connect"));
+    assert!(t.says(Kind::Connect, &en("auth_wait")) && !t.says(Kind::Connect, &en("dlg_invalid")));
+    // closing_it_does_not_stop_the_login
+    t.press(Kind::Connect, &en("dlg_close"));
+    assert!(!t.is_open(Kind::Connect));
+    t.wait("the page", |t| t.w().browser.len() == 1);
+    assert!(t.w().browser[0].contains("client_id=0123456789abcdef&"));
+}
+
+#[test]
+fn the_redirect_address_is_copied() {
+    for fails in [false, true] {
+        let mut t = start(json!({"show_queue": true}), song("S", true));
+        t.set().copying_fails = fails;
+        t.pass(1.0);
+        t.click_on(Hit::Connect);
+        t.press(Kind::Connect, &en("dlg_copy"));
+        assert_eq!(t.w().copied, [coverglow::web::REDIRECT_URI]);
+        assert_eq!(t.says(Kind::Connect, &en("dlg_copied")), !fails);
+        t.press(Kind::Connect, &en("dlg_dev"));
+        assert_eq!(t.w().browser, ["https://developer.spotify.com/dashboard"]);
+    }
+}
+
+#[test]
+fn two_kinds_of_windows_are_open_together() {
+    let mut t = start(json!({"show_queue": true}), song("S", true));
+    t.pass(1.0);
+    for _ in 0..2 {
+        t.click_on(Hit::Connect);
+    }
+    t.open_menu();
+    t.choose("Alarm");
+    t.choose("Set time…  (08:00)");
+    assert!(t.is_open(Kind::Connect) && t.is_open(Kind::Alarm) && t.w().raised == 1);
+    // the keyboard goes from the field to the buttons
+    t.dialog_event(Kind::Connect, Event::FieldFocus(true));
+    t.dialog_event(Kind::Connect, Event::Key(Key::Tab { back: false }));
+    assert!(!t.w().dialogs[&Kind::Connect].in_field);
+    t.dialog_event(Kind::Connect, Event::Key(Key::Tab { back: true }));
+    assert!(t.w().dialogs[&Kind::Connect].in_field);
+    t.dialog_event(Kind::Connect, Event::Close);
+    assert!(!t.is_open(Kind::Connect) && t.is_open(Kind::Alarm));
+    let now = t.now;
+    t.app.quit(now);
+    assert!(t.w().dialogs.is_empty());
 }
 
 #[test]
@@ -1686,8 +1787,10 @@ fn liking_without_permission_connects_again() {
     t.pass(1.0);
     for shortcut in [false, true] {
         if shortcut { t.event(Event::Shortcut(Shortcut::Like)) } else { t.click_on(Hit::Like) }
-        assert_eq!(t.app.last_message(), en("auth_wait"));
+        assert!(t.says(Kind::Connect, &en("dlg_reauth"))); // reconnecting_says_why
+        t.press(Kind::Connect, &en("dlg_connect"));
         t.wait("the page", |t| t.w().browser.len() == 1 + shortcut as usize);
+        t.press(Kind::Connect, &en("dlg_close"));
     }
     assert_eq!(net.count("/me/library"), 0);
 }
@@ -1719,7 +1822,7 @@ fn a_device_without_permission_connects_again() {
     t.choose(&en("m_devices"));
     t.wait("the devices", |t| t.app.menu_row("TV").is_some());
     t.choose("TV");
-    assert_eq!(t.app.last_message(), en("auth_wait"));
+    assert!(t.says(Kind::Connect, &en("dlg_reauth")));
     assert!(asked(&net, Method::Put, "/me/player").is_empty());
 }
 

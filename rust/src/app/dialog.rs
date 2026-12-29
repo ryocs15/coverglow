@@ -1,32 +1,38 @@
 //! The open windows with a title bar, and what they ask for.
 
-use super::{App, Desktop, Pane};
+use super::{App, Desktop, Pane, text};
 use crate::dialog::alarm::AlarmDialog;
+use crate::dialog::connect::ConnectDialog;
 use crate::dialog::{Deed, Dialog, Kind, Outcome};
 use crate::palette::Palette;
+use crate::web::REDIRECT_URI;
 use crate::widget::{Look, scheme};
 use crate::win::window::Event;
 
 pub enum Open {
     Alarm(AlarmDialog),
+    Connect(ConnectDialog),
 }
 
 impl Open {
     pub fn kind(&self) -> Kind {
         match self {
             Open::Alarm(_) => Kind::Alarm,
+            Open::Connect(_) => Kind::Connect,
         }
     }
 
     pub fn any(&mut self) -> &mut dyn Dialog {
         match self {
             Open::Alarm(d) => d,
+            Open::Connect(d) => d,
         }
     }
 
-    fn any_ref(&self) -> &dyn Dialog {
+    pub fn any_ref(&self) -> &dyn Dialog {
         match self {
             Open::Alarm(d) => d,
+            Open::Connect(d) => d,
         }
     }
 }
@@ -71,6 +77,23 @@ impl<D: Desktop> App<D> {
         let alarm = self.cfg.get("alarm").unwrap_or_default();
         let time = alarm["time"].as_str().unwrap_or("");
         self.open(Open::Alarm(AlarmDialog::new(&look, pal, self.dpi, time)), "");
+    }
+
+    pub(super) fn open_connect(&mut self) {
+        if self.raised(Kind::Connect) {
+            return;
+        }
+        let ((look, pal), again) = (self.dialog_colors(), self.lists.web.session().connected());
+        let client_id = text(&self.cfg, "client_id");
+        self.open(Open::Connect(ConnectDialog::new(&look, pal, self.dpi, again)), &client_id);
+    }
+
+    /// Say how the login goes, if its window is still open.
+    pub(super) fn tell_connect(&mut self, status: String, close_at: Option<f64>) {
+        let Some(Open::Connect(d)) = self.dialogs.iter_mut().find(|d| d.kind() == Kind::Connect) else { return };
+        d.tell(status);
+        close_at.into_iter().for_each(|t| d.close_at(t));
+        self.redraw_dialog(Kind::Connect);
     }
 
     pub(super) fn close_dialog(&mut self, kind: Kind) {
@@ -135,7 +158,7 @@ impl<D: Desktop> App<D> {
         }
     }
 
-    fn do_deed(&mut self, deed: Deed, _now: f64) {
+    fn do_deed(&mut self, deed: Deed, now: f64) {
         match deed {
             Deed::SaveAlarm { on, time } => {
                 self.cfg.set("alarm", serde_json::json!({ "on": on, "time": time }));
@@ -143,6 +166,13 @@ impl<D: Desktop> App<D> {
                 self.sound.reset_alarm();
                 self.close_dialog(Kind::Alarm);
             }
+            Deed::Connect(client_id) => self.start_login(&client_id, now),
+            Deed::CopyRedirect => {
+                if self.d.copy_text(REDIRECT_URI) {
+                    self.tell_connect(self.t("dlg_copied"), None);
+                }
+            }
+            Deed::Dashboard => self.d.open_url("https://developer.spotify.com/dashboard"),
         }
     }
 }
