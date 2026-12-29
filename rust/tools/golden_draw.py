@@ -745,7 +745,7 @@ def mini(px):
 
 
 # rows whose features come in later stages (or, "Start with Windows", not in dev builds): greyed out
-MENU_LATER = ("a_hist", "a_imp", "a_impdel", "t_start")
+MENU_LATER = ("a_imp", "a_impdel", "t_start")
 
 
 @part

@@ -578,8 +578,8 @@ fn clicks_do_what_they_did() {
     t.click(170, 95); // artist
     t.click(170, 75); // the artist's line is lower, the title isn't clickable
     t.click(60, 60); // cover
+    assert!(t.is_open(Kind::Song));
     t.click(350, 26); // the heart needs an account: later
-    assert_eq!(t.w().opened.last(), Some(&None));
     assert!(t.w().opened.iter().flatten().all(|uri| uri.starts_with("spotify:search:")));
 }
 
@@ -1377,6 +1377,17 @@ fn spotify(r: &Request) -> http::Answer {
     } else if url.contains("/me/player/devices") {
         let device = |id: &str, on: bool| json!({"id": id, "name": id.to_uppercase(), "type": "Speaker", "is_active": on});
         http::ok(json!({"devices": [device("pc", true), device("tv", false)]}))
+    } else if url.contains("/tracks/s") {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        let mut t = track_json("S", "https://i.scdn.co/big");
+        t["artists"] = json!([{"name": "First", "uri": "spotify:artist:1"}, {"name": "Second", "uri": "spotify:artist:2"}]);
+        t["album"]["album_type"] = "single".into();
+        t["album"]["release_date"] = "2025-03-14".into();
+        t["album"]["release_date_precision"] = "day".into();
+        t["album"]["total_tracks"] = 12.into();
+        (t["track_number"], t["disc_number"], t["explicit"]) = (3.into(), 2.into(), true.into());
+        t["external_ids"] = json!({"isrc": "TR123"});
+        http::ok(t)
     } else if url.contains("/search?q=slow") {
         std::thread::sleep(std::time::Duration::from_millis(400));
         http::ok(json!({"tracks": {"items": [track_json("Slow", "https://i.scdn.co/x")]}}))
@@ -1397,6 +1408,127 @@ fn spotify(r: &Request) -> http::Answer {
     } else {
         http::ok(json!([true]))
     }
+}
+
+/// Stats with songs heard on two days.
+fn write_listening(dir: &TempDir) {
+    // (song() is by someone else: its artist may be spelled differently)
+    let day = json!({"sec": 100.0, "plays": 1, "artists": {"Artist": 100.0}, "tracks": {"S\tArtist": 100.0, "Tidal\tArtist": 50.0}, "counts": {"S\tArtist": 2}});
+    let stats = json!({"days": {"2024-03-05": day, "2025-01-02": day}});
+    std::fs::write(dir.path().join("stats.json"), stats.to_string()).unwrap();
+}
+
+#[test]
+fn the_cover_opens_the_details() {
+    for mini in [false, true] {
+        let mut t = start(json!({"mini": mini}), song("S", true));
+        t.pass(1.0);
+        t.click_on(Hit::Art);
+        assert_eq!(t.w().dialogs[&Kind::Song].title, "S");
+        assert!(t.w().opened.is_empty());
+        t.click_on(Hit::Art);
+        assert_eq!(t.w().raised, 1);
+        // a_song_without_an_id_is_not_looked_up; the search does instead
+        t.press(Kind::Song, &en("sd_open"));
+        t.press(Kind::Song, &en("sh_link"));
+        let w = t.w();
+        assert!(w.opened[0].as_ref().unwrap().starts_with("spotify:search:S%20"), "{:?}", w.opened);
+        assert!(w.copied[0].starts_with("https://open.spotify.com/search/S%20"));
+    }
+    let mut t = start(json!({}), TrackState::default()); // Spotify is closed
+    t.pass(1.0);
+    t.click_on(Hit::Art);
+    assert!(!t.is_open(Kind::Song));
+    assert_eq!(t.w().opened, [None]);
+}
+
+#[test]
+fn they_show_what_is_known_at_once_and_the_rest_follows() {
+    let dir = tempfile::tempdir().unwrap();
+    http::logged_in(dir.path()).save();
+    write_listening(&dir);
+    let net = FakeHttp::new(spotify);
+    let mut t = start_online(dir, json!({"show_queue": true}), song("S", false), net.clone());
+    t.wait("the like", |t| t.app.liked());
+    t.click_on(Hit::Art);
+    for text in ["Duration", "♥ Liked", "YOUR LISTENING"] {
+        assert!(t.says(Kind::Song, text), "{text}: {:?}", t.dialog(Kind::Song).texts());
+    }
+    // my_listening_is_shown
+    let mine = "Total 3 min · 4 plays · 2 different days First: 2024-03-05   ·   Last: 2025-01-02   ·   Most: 2024";
+    assert!(t.says(Kind::Song, mine), "{:?}", t.dialog(Kind::Song).texts());
+    assert!(!t.says(Kind::Song, "ISRC"));
+    t.wait("the rest", |t| t.says(Kind::Song, "ISRC"));
+    for text in ["Type Single", "Released 14 March 2025", "Track 3 / 12  ·  Disc 2", "Explicit 🅴", "ISRC TR123", "♥ Liked"] {
+        assert!(t.says(Kind::Song, text), "{text}: {:?}", t.dialog(Kind::Song).texts());
+    }
+    // each_artist_has_a_link
+    for text in ["First", "Second", "Album", &en("sd_open")] {
+        t.press(Kind::Song, text);
+    }
+    let opened = ["artist:1", "artist:2", "album:1", "track:s"].map(|u| Some(format!("spotify:{u}")));
+    assert_eq!(t.w().opened, opened);
+    // the_link_is_the_songs_own_page_when_known
+    t.press(Kind::Song, &en("sh_link"));
+    assert!(t.says(Kind::Song, &en("sh_link_ok")));
+    t.open_menu();
+    t.choose("Share");
+    t.choose("Copy link");
+    assert_eq!(t.w().copied, ["https://open.spotify.com/track/s", "https://open.spotify.com/track/s"]);
+    // a_late_answer_to_a_closed_window_is_dropped
+    t.dialog_event(Kind::Song, Event::Close);
+    t.click_on(Hit::Art);
+    t.dialog_event(Kind::Song, Event::Close);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    t.pass(1.0);
+    assert!(!t.is_open(Kind::Song));
+}
+
+#[test]
+fn a_failed_lookup_keeps_what_is_shown() {
+    let dir = tempfile::tempdir().unwrap();
+    http::logged_in(dir.path()).save();
+    let net = FakeHttp::new(|r| if r.url.contains("/tracks/") { http::status(500) } else { spotify(r) });
+    let mut t = start_online(dir, json!({"show_queue": true}), song("S", false), net.clone());
+    t.wait("the like", |t| t.app.liked());
+    t.click_on(Hit::Art);
+    let before: Vec<String> = t.dialog(Kind::Song).texts().iter().map(|s| s.to_string()).collect();
+    assert!(t.says(Kind::Song, "First time listening"));
+    t.wait("the refusal", |_| net.count("/tracks/s") >= 1);
+    std::thread::sleep(std::time::Duration::from_millis(1000)); // it tries twice
+    t.pass(1.0);
+    assert_eq!(t.dialog(Kind::Song).texts(), before);
+}
+
+#[test]
+fn the_magnifier_opens_it() {
+    let dir = tempfile::tempdir().unwrap();
+    write_listening(&dir);
+    let mut t = start_in(dir, json!({"show_queue": true, "list_tab": "stats"}), song("S", false));
+    t.pass(1.0);
+    t.click_on(Hit::SearchHistory);
+    assert!(t.w().dialogs[&Kind::History].in_field);
+    let full = t.w().full;
+    t.write(Kind::History, "tidal");
+    t.pass(0.15);
+    assert!(!t.says(Kind::History, "1 results"));
+    t.pass(0.1);
+    assert!(t.says(Kind::History, "1 results") && t.says(Kind::History, "Tidal  ·  Artist"));
+    assert!(t.w().full - full < 3);
+    t.press(Kind::History, &en("hs_open"));
+    assert_eq!(t.w().opened, [Some("spotify:search:Tidal%20Artist".to_string())]);
+    // an old index is made anew
+    t.pass(400.0);
+    t.write(Kind::History, "s artist");
+    t.pass(0.3);
+    assert!(t.says(Kind::History, "S  ·  Artist"));
+    // closing_history_cancels_its_pending_search
+    t.write(Kind::History, "x");
+    t.dialog_event(Kind::History, Event::Close);
+    t.pass(1.0);
+    t.open_menu();
+    t.choose("Search history…");
+    assert!(t.is_open(Kind::History) && !t.menu_open());
 }
 
 /// Search for this in the song search, with Enter.

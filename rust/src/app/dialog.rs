@@ -3,15 +3,18 @@
 use super::{App, Desktop, Pane, text};
 use crate::dialog::alarm::AlarmDialog;
 use crate::dialog::connect::ConnectDialog;
+use crate::dialog::history::HistoryDialog;
 use crate::dialog::recap::RecapDialog;
 use crate::dialog::search::SearchDialog;
+use crate::dialog::song::{Known, SongDialog};
 use crate::dialog::{Deed, Dialog, Kind, Outcome};
+use crate::index::Index;
 use crate::job::Job;
 use crate::palette::Palette;
 use crate::picture::write_png;
 use crate::summary::{Period, year_data};
 use crate::web::REDIRECT_URI;
-use crate::widget::{Look, scheme};
+use crate::widget::{Look, Track, scheme};
 use crate::win::ask::{Answer, Ask};
 use crate::win::window::Event;
 
@@ -20,6 +23,8 @@ pub enum Open {
     Connect(ConnectDialog),
     Recap(RecapDialog),
     Search(Box<SearchDialog>),
+    Song(Box<SongDialog>),
+    History(Box<HistoryDialog>),
 }
 
 /// What a question to the user was about.
@@ -35,12 +40,16 @@ impl Open {
             Open::Connect(_) => Kind::Connect,
             Open::Recap(_) => Kind::Recap,
             Open::Search(_) => Kind::Search,
+            Open::Song(_) => Kind::Song,
+            Open::History(_) => Kind::History,
         }
     }
 
     pub fn any(&mut self) -> &mut dyn Dialog {
         match self {
             Open::Search(d) => &mut **d,
+            Open::Song(d) => &mut **d,
+            Open::History(d) => &mut **d,
             Open::Alarm(d) => d,
             Open::Connect(d) => d,
             Open::Recap(d) => d,
@@ -50,6 +59,8 @@ impl Open {
     pub fn any_ref(&self) -> &dyn Dialog {
         match self {
             Open::Search(d) => &**d,
+            Open::Song(d) => &**d,
+            Open::History(d) => &**d,
             Open::Alarm(d) => d,
             Open::Connect(d) => d,
             Open::Recap(d) => d,
@@ -143,6 +154,45 @@ impl<D: Desktop> App<D> {
         let sent = uri.clone();
         let job = Job::start(move || if to_queue { web.queue_song(&sent) } else { web.play_song(&sent) });
         d.send_with(job, uri, to_queue, now);
+    }
+
+    /// Totals of the whole listening history; not kept, it is large.
+    fn index(&self) -> Index {
+        Index::new(&self.stats.file.days, &self.lists.imported)
+    }
+
+    pub(super) fn open_history(&mut self, now: f64) {
+        if self.raised(Kind::History) {
+            return;
+        }
+        let ((look, pal), index) = (self.dialog_colors(), self.index());
+        let empty = self.stats.file.days.is_empty() && self.lists.imported.is_empty();
+        self.open(Open::History(Box::new(HistoryDialog::new(&look, pal, self.dpi, index, empty, now))), "");
+    }
+
+    pub(super) fn open_song(&mut self, now: f64) {
+        if self.raised(Kind::Song) {
+            return;
+        }
+        let secs = self.player.position(now, self.d.utc()).1;
+        let (Track::Live(song) | Track::Offline(song)) = self.player.track() else { return };
+        let web = self.lists.web.clone();
+        let index = self.index();
+        let heard = index.song(song.title, song.artist).map(|t| t.describe("", self.look().lang));
+        let known = Known {
+            title: song.title.into(),
+            artist: song.artist.into(),
+            album: song.album.into(),
+            id: self.song_id(song.title),
+            secs,
+            liked: web.liked_state(song.title),
+            heard: heard.unwrap_or_else(|| self.t("sd_first")).trim().into(),
+        };
+        let id = known.id.clone().filter(|_| web.session().connected());
+        let lookup = id.map(|id| Job::start(move || web.track(&id)));
+        let (look, pal) = self.dialog_colors();
+        let d = SongDialog::new(&look, pal, self.dpi, known, self.widget.cover(), lookup, now);
+        self.open(Open::Song(Box::new(d)), "");
     }
 
     pub(super) fn open_recap(&mut self) {
@@ -289,7 +339,24 @@ impl<D: Desktop> App<D> {
             }
             Deed::PlaySong(uri) => self.send_song(uri, false, now),
             Deed::QueueSong(uri) => self.send_song(uri, true, now),
-            Deed::OpenUri(uri) => self.d.open_spotify(Some(&uri), None),
+            Deed::Show { uri, web } => self.d.open_spotify(Some(&uri), web.as_deref()),
+            Deed::OpenPage(hit) => self.open_page(hit),
+            Deed::SearchSpotify(text) => self.search(&text),
+            Deed::RenewIndex => {
+                let index = self.index();
+                let open = self.dialogs.iter_mut().find_map(|d| if let Open::History(d) = d { Some(d) } else { None });
+                if let Some(d) = open {
+                    d.set_index(index, now);
+                }
+                self.redraw_dialog(Kind::History);
+            }
+            Deed::CopyLink(link) => {
+                if self.d.copy_text(&link) {
+                    let done = self.t("sh_link_ok");
+                    self.dialogs.iter_mut().for_each(|d| if let Open::Song(d) = d { d.tell(done.clone()) });
+                    self.redraw_dialog(Kind::Song);
+                }
+            }
             Deed::Reconnect => {
                 self.close_dialog(Kind::Search);
                 self.open_connect();

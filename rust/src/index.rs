@@ -1,5 +1,7 @@
 //! Totals per song and artist over the whole listening history, and the search in them.
 
+use crate::fmt::{fmt_dur, fmt_int};
+use crate::lang::{Lang, t_in};
 use crate::stats::{stat_artist, stat_get};
 use crate::summary::Days;
 use indexmap::IndexMap;
@@ -39,6 +41,14 @@ impl Totals {
         self.plays += plays;
         self.days += 1;
         *self.years.entry(day.chars().take(4).collect()).or_default() += sec;
+    }
+
+    /// Its lines for the user, under this name.
+    pub fn describe(&self, name: &str, lang: Lang) -> String {
+        let (dur, plays) = (fmt_dur(self.sec, lang), fmt_int(self.plays as i64, lang));
+        let of = [("name", name), ("dur", &dur), ("plays", &plays), ("days", &self.days.to_string()), ("first", &self.first),
+            ("last", &self.last), ("year", self.best_year().unwrap_or("–"))];
+        t_in(lang, "hs_detail", &of)
     }
 
     /// The one with the most listening.

@@ -43,6 +43,8 @@ pub enum Action {
     AlarmTime,
     /// Find a song on Spotify.
     Search,
+    /// Search in the listening history.
+    SearchHistory,
     /// Log in to Spotify, also once more.
     Connect,
     Disconnect,
@@ -279,7 +281,7 @@ fn main_page(s: &MenuState) -> Vec<Row> {
         s.page(icon::MOON, "m_sleep", sleep.unwrap_or_else(|| s.t("off")), Page::Sleep),
         s.page(icon::CLOCK, "m_alarm", if alarm_on { alarm } else { s.t("off") }, Page::Alarm),
         s.page(icon::DEVICE, "m_devices", nothing(), Page::Devices),
-        only_if(false, s.action(icon::HISTORY, "hs_menu", Action::Back)), // stage 6
+        s.action(icon::HISTORY, "hs_menu", Action::SearchHistory),
         s.page(icon::SPEAKER, "mn_duck", duck, Page::Duck),
         s.header("mh_app"),
         s.page(icon::BELL, "mn_notif", s.on_off(s.on("notify")), Page::Notifications),

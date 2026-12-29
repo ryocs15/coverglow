@@ -38,6 +38,8 @@ enum What<A> {
     Link { to: A, lines: Vec<String>, font: Type, ink: Color },
     Button { to: A, text: String, kind: Button },
     Picture(Rc<Rgba>),
+    /// From one edge to the other.
+    Line,
 }
 
 pub struct Sheet<A> {
@@ -138,6 +140,10 @@ impl<A: Copy + PartialEq> Sheet<A> {
         self.size = ((wide + 2 * PAD.0) as usize, (y + high + PAD.1) as usize);
     }
 
+    pub fn line(&mut self, y: i32) {
+        self.items.push(([PAD.0, y, PAD.0, y + 1], What::Line));
+    }
+
     pub fn picture(&mut self, (x, y): (i32, i32), img: Rc<Rgba>) {
         self.items.push(([x, y, x + img.w as i32, y + img.h as i32], What::Picture(img)));
     }
@@ -184,6 +190,7 @@ impl<A: Copy + PartialEq> Sheet<A> {
                     kit.draw_button(&mut img, *area, text, *kind, state);
                 }
                 What::Picture(p) => img.composite(p, x, y),
+                What::Line => img.paste(&Rgba::new((self.size.0 as i32 - 2 * x).max(0) as usize, 1, ink(kit.line_ink)), x, y),
             }
         }
         img
@@ -233,7 +240,7 @@ impl<A: Copy + PartialEq> Sheet<A> {
         let all = self.items.iter().flat_map(|(_, what)| match what {
             What::Text { lines, .. } | What::Link { lines, .. } => &lines[..],
             What::Button { text, .. } => std::slice::from_ref(text),
-            What::Picture(_) => &[],
+            What::Picture(_) | What::Line => &[],
         });
         all.map(String::as_str).collect()
     }

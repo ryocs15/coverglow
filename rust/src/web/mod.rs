@@ -7,13 +7,14 @@ mod parse;
 mod session;
 
 pub use login::{Login, REDIRECT_URI, Settings};
-pub use parse::{Current, Device, FoundSong, Playlist, QueueItem, devices, found_songs, playlists, queue};
+pub use parse::{AlbumKind, Current, Device, FoundSong, Playlist, QueueItem, SongInfo, devices, found_songs, playlists, queue, song_info};
 pub use session::{SCOPES, Session, WebError};
 
 use crate::config::Config;
 use crate::log::{log, monotonic};
 use crate::draw::image::Rgb;
-use crate::net::{Http, Method, query, traffic};
+use crate::net::{Http, Method, Request, query, read, traffic};
+use crate::picture::decode;
 use crate::store::{cache_read, cache_write};
 use crate::timing::poll_interval;
 use serde::{Serialize, de::DeserializeOwned};
@@ -448,7 +449,7 @@ impl Web {
         self.session.has("user-modify-playback-state")
     }
 
-    // ---- search; these three take a while
+    // ---- search and details; these take a while
 
     pub fn search(&self, text: &str) -> Result<Vec<(FoundSong, Option<Arc<Rgb>>)>, WebError> {
         let path = format!("/search?{}", query(&[("q", text), ("type", "track"), ("limit", "8")]));
@@ -458,6 +459,20 @@ impl Web {
             let loads: Vec<_> = songs.into_iter().map(load).collect();
             loads.into_iter().filter_map(|l| l.join().ok()).map(|(cover, song)| (song, cover)).collect()
         }))
+    }
+
+    /// What Spotify knows about the song with this id, and its largest cover.
+    pub fn track(&self, id: &str) -> Result<(SongInfo, Option<Rgb>), WebError> {
+        let reply = self.session.call(Method::Get, &format!("/tracks/{id}"), None)?;
+        if !reply.is_object() {
+            return Err(WebError::Reply);
+        }
+        let (info, url) = song_info(&reply);
+        let cover = url.and_then(|url| {
+            let request = Request { timeout: Duration::from_secs(10), ..Request::get(url) };
+            decode(&read(&*self.http, &request).ok()?)
+        });
+        Ok((info, cover))
     }
 
     pub fn play_song(&self, uri: &str) -> Result<(), WebError> {
@@ -503,9 +518,14 @@ impl Web {
         s.current.as_ref().filter(|c| c.name == title)?.id.clone()
     }
 
-    pub fn liked(&self, title: &str) -> bool {
+    /// None: not known (yet).
+    pub fn liked_state(&self, title: &str) -> Option<bool> {
         let s = self.state();
-        Web::id_of(&s, title).is_some_and(|id| s.liked.get(&id) == Some(&true))
+        s.liked.get(&Web::id_of(&s, title)?).copied()
+    }
+
+    pub fn liked(&self, title: &str) -> bool {
+        self.liked_state(title) == Some(true)
     }
 
     /// Like the playing song, or no longer; it shows at once. False: its id isn't known yet.

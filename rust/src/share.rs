@@ -3,9 +3,12 @@
 use crate::draw::image::Rgb;
 use crate::win::spotify::search_links;
 
-/// A search on Spotify's website; it needs no account. (The song's own page comes with stage 5.)
-pub fn link(title: &str, artist: &str) -> String {
-    search_links(format!("{title} {artist}").trim()).1
+/// The song's page on Spotify's website; without its id, a search for it.
+pub fn song_link(id: Option<&str>, title: &str, artist: &str) -> String {
+    match id {
+        Some(id) => format!("https://open.spotify.com/track/{id}"),
+        None => search_links(format!("{title} {artist}").trim()).1,
+    }
 }
 
 /// The title as a file name.

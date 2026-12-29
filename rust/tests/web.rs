@@ -5,7 +5,7 @@ use coverglow::config::Config;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use coverglow::net::{Method, NetError, Request};
 use coverglow::store::{cache_file, cache_read};
-use coverglow::web::{Devices, ListError, Session, Web, WebError, devices, found_songs, playlists, queue};
+use coverglow::web::{AlbumKind, SongInfo, Devices, ListError, Session, Web, WebError, devices, found_songs, playlists, queue};
 use http::*;
 use serde_json::{Value, json};
 use std::fs;
@@ -38,6 +38,44 @@ fn the_search_asks_for_8_songs() {
     for odd in [json!(null), json!([]), json!({"tracks": null}), json!({"tracks": {"items": {}}})] {
         assert!(found_songs(&odd).is_empty());
     }
+}
+
+#[test]
+fn the_details_of_a_song() {
+    let dir = tempdir().unwrap();
+    let http = FakeHttp::new(|r| match r.url.as_str() {
+        _ if is_token(r) => token(),
+        "https://api.spotify.com/v1/tracks/1" => {
+            let images = json!([{"width": 300, "url": "https://i.scdn.co/small"}, {"width": 640, "url": "https://i.scdn.co/big"}, {"url": "https://i.scdn.co/odd"}]);
+            ok(json!({"name": "N", "artists": [{"name": "A", "uri": "spotify:artist:a"}, null, {"name": "B", "uri": "https://bad.example"}],
+                "album": {"name": "L", "uri": "spotify:album:l", "album_type": "compilation", "release_date": "2025-03", "release_date_precision": "month",
+                    "total_tracks": 12, "images": images},
+                "duration_ms": 61000, "track_number": 3, "disc_number": 2, "explicit": true, "external_ids": {"isrc": "X1"}}))
+        }
+        "https://api.spotify.com/v1/tracks/2" => ok(json!({"album": {"images": [{"width": 9, "url": "https://i.scdn.co/broken"}]}, "track_number": 0})),
+        "https://i.scdn.co/big" => Ok(fs::read("../icon.png").unwrap()),
+        "https://i.scdn.co/broken" => status(404),
+        _ => ok(json!("odd")),
+    });
+    let web = Web::new(logged_in(dir.path()), http, dir.path().join("cache"));
+    let (info, cover) = web.track("1").unwrap();
+    assert!(cover.is_some());
+    let want = SongInfo {
+        artists: vec![("A".into(), Some("spotify:artist:a".into())), ("B".into(), None)],
+        album: "L".into(),
+        album_uri: Some("spotify:album:l".into()),
+        kind: Some(AlbumKind::Compilation),
+        release: Some(("2025-03".into(), false)),
+        secs: Some(61.0),
+        track: Some((3, Some(12))),
+        disc: 2,
+        explicit: true,
+        isrc: Some("X1".into()),
+    };
+    assert_eq!(info, want);
+    let (info, cover) = web.track("2").unwrap();
+    assert!(cover.is_none() && info.track.is_none() && info.release.is_none() && info.kind.is_none() && !info.explicit);
+    assert!(web.track("3").is_err());
 }
 
 #[test]

@@ -181,7 +181,7 @@ impl SearchDialog {
             // no Premium, or no device that plays
             Some(Err(e)) if matches!(e.code(), Some(403 | 404)) => {
                 self.tell("s_premium");
-                return Outcome::Do(Deed::OpenUri(uri));
+                return Outcome::Do(Deed::Show { uri, web: None });
             }
             failed => self.tell_error(failed.and_then(Result::err).as_ref()),
         }

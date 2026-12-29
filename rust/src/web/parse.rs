@@ -148,6 +148,56 @@ pub fn found_songs(reply: &Value) -> Vec<FoundSong> {
     list(&reply["tracks"]["items"]).iter().filter_map(song).collect()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AlbumKind {
+    Album,
+    Single,
+    Compilation,
+}
+
+/// What Spotify tells about one song.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SongInfo {
+    /// Name and address inside Spotify.
+    pub artists: Vec<(String, Option<String>)>,
+    pub album: String,
+    pub album_uri: Option<String>,
+    pub kind: Option<AlbumKind>,
+    /// A date, and whether it names a day: some are only a year.
+    pub release: Option<(String, bool)>,
+    pub secs: Option<f64>,
+    /// Its number on the album, and of how many.
+    pub track: Option<(u64, Option<u64>)>,
+    pub disc: u64,
+    pub explicit: bool,
+    pub isrc: Option<String>,
+}
+
+/// The song, and the address of its largest cover.
+pub fn song_info(reply: &Value) -> (SongInfo, Option<String>) {
+    let album = &reply["album"];
+    let info = SongInfo {
+        artists: list(&reply["artists"]).iter().filter(|a| a.is_object()).map(|a| (text(&a["name"]), uri(&a["uri"]))).collect(),
+        album: text(&album["name"]),
+        album_uri: uri(&album["uri"]),
+        kind: match album["album_type"].as_str() {
+            Some("album") => Some(AlbumKind::Album),
+            Some("single") => Some(AlbumKind::Single),
+            Some("compilation") => Some(AlbumKind::Compilation),
+            _ => None,
+        },
+        release: some_text(&album["release_date"]).map(|d| (d, album["release_date_precision"] == "day")),
+        secs: reply["duration_ms"].as_f64().filter(|ms| *ms > 0.0).map(|ms| ms / 1000.0),
+        track: reply["track_number"].as_u64().filter(|n| *n > 0).map(|n| (n, album["total_tracks"].as_u64())),
+        disc: reply["disc_number"].as_u64().unwrap_or(1),
+        explicit: reply["explicit"] == true,
+        isrc: some_text(&reply["external_ids"]["isrc"]),
+    };
+    let pictures = pictures(&album["images"]);
+    let largest = pictures.iter().max_by_key(|(w, _)| w.unwrap_or(0));
+    (info, largest.map(|(_, url)| url.to_string()))
+}
+
 pub fn devices(reply: &Value) -> Vec<Device> {
     let device = |d: &Value| {
         Some(Device {

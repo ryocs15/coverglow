@@ -4,6 +4,12 @@ mod states;
 
 use common::fixture;
 use coverglow::dialog::alarm::{AlarmDialog, Spot};
+use coverglow::dialog::song::release_date;
+use coverglow::dialog::history::HistoryDialog;
+use coverglow::index::Index;
+use coverglow::dialog::Dialog as _;
+use serde_json::json;
+use coverglow::summary::Days;
 use coverglow::dialog::sheet::{PAD, Sheet, SheetEvent, Stop};
 use coverglow::dialog::{ButtonKind, ButtonState, Deed, Kit, Outcome};
 use coverglow::draw::painter::Ui;
@@ -113,6 +119,161 @@ fn pictures() {
         let path = format!("target/parity/alarm{i}.png");
         coverglow::picture::write_png(std::path::Path::new(&path), &d.draw().to_rgb()).unwrap();
     }
+}
+
+// ---- search in the listening history
+
+fn index(songs: usize) -> Index {
+    let mut days = Days::new();
+    for (day, sec) in [("2023-05-01", 60.0), ("2025-02-03", 30.0)] {
+        let tracks: serde_json::Map<_, _> = (0..songs).map(|i| (format!("Song {i:03}\tBand"), json!(sec * (songs - i) as f64))).collect();
+        days.insert(day.into(), serde_json::from_value(json!({"tracks": tracks, "counts": {"Song 000\tBand": 2}})).unwrap());
+    }
+    Index::new(&days, &Days::new())
+}
+
+fn history(songs: usize) -> HistoryDialog {
+    let look = Look { ui: Ui::Material, light: false, accent: None, background: Background::Solid, scale: 1.0, lang: Lang::En };
+    let mut d = HistoryDialog::new(&look, scheme(&look, (0.4, 0.5)), 1.0, index(songs), songs == 0, 100.0);
+    d.event(Event::FieldFocus(true), 100.0);
+    d
+}
+
+/// Type this, and search at once.
+fn enter(d: &mut HistoryDialog, text: &str) {
+    d.event(Event::FieldFocus(true), 100.0);
+    d.set_text(text.into());
+    d.event(Event::Typed, 100.0);
+    assert_eq!(d.event(Event::Key(Key::Enter), 100.0), Outcome::Redraw);
+}
+
+fn says(d: &HistoryDialog, text: &str) -> bool {
+    d.texts().join("|").contains(text)
+}
+
+#[test]
+fn it_searches_220_ms_after_the_last_letter() {
+    let mut d = history(30);
+    assert_eq!(d.due(), None);
+    d.set_text("so".into());
+    d.event(Event::Typed, 100.0);
+    d.set_text("song".into());
+    d.event(Event::Typed, 100.1);
+    assert!((d.due().unwrap() - 100.32).abs() < 1e-9 && !says(&d, "Song 000"));
+    assert_eq!(d.wake(100.33), Outcome::Redraw);
+    assert!(d.due().is_none() && says(&d, "Song 000") && says(&d, "30 results"));
+    assert_eq!(d.chosen(), Some(0)); // the_first_row_is_chosen
+    d.set_text("song 02".into());
+    d.event(Event::Typed, 101.0);
+    d.event(Event::Key(Key::Enter), 101.0);
+    assert!(d.due().is_none() && says(&d, "11 results"));
+    enter(&mut d, "nothing like it");
+    assert!(says(&d, "No matches") && d.chosen().is_none() && !says(&d, "Total"));
+    enter(&mut d, " ");
+    assert!(!says(&d, "No matches") && d.in_view().is_empty());
+    // an old index is made anew first
+    d.set_text("band".into());
+    d.event(Event::Typed, 500.0);
+    assert_eq!(d.wake(501.0), Outcome::Do(Deed::RenewIndex));
+    d.set_index(index(2), 501.0);
+    assert!(says(&d, "♪  Band") && says(&d, "3 results"));
+    assert!(says(&history(0), "Import your Spotify data first")); // without_data_it_says_so
+}
+
+#[test]
+fn rows_can_be_chosen() {
+    let mut d = history(40);
+    enter(&mut d, "song");
+    let ([x, y, ..], ..) = d.areas();
+    d.event(Event::Press { x: x + 50, y: y + 26 * 3 + 5, screen: (0, 0) }, 100.0);
+    assert!(d.chosen() == Some(3) && !d.in_field() && says(&d, "Song 003 · Band|Total"));
+    // details_and_years_follow_the_row
+    assert!(says(&d, "First: 2023-05-01   ·   Last: 2025-02-03   ·   Most: 2023"));
+    let mut key = |k| {
+        d.event(Event::Key(k), 100.0);
+        (d.chosen().unwrap(), d.in_view())
+    };
+    assert_eq!(key(Key::Down), (4, 0..14));
+    assert_eq!(key(Key::PageDown), (18, 5..19));
+    assert_eq!(key(Key::PageDown), (32, 19..33));
+    assert_eq!(key(Key::PageDown), (39, 26..40));
+    assert_eq!(key(Key::Down), (39, 26..40));
+    assert_eq!(key(Key::Up), (38, 26..40));
+    assert_eq!((0..3).map(|_| key(Key::PageUp)).last().unwrap(), (0, 0..14));
+    // the arrow keys belong to the table only once Tab has reached it
+    d.event(Event::FieldFocus(true), 100.0);
+    d.event(Event::Key(Key::Down), 100.0);
+    assert_eq!(d.chosen(), Some(0));
+    d.event(Event::Key(Key::Tab { back: false }), 100.0);
+    d.event(Event::Key(Key::Down), 100.0);
+    assert_eq!(d.chosen(), Some(1));
+}
+
+#[test]
+fn the_wheel_moves_three_rows() {
+    let mut d = history(20);
+    enter(&mut d, "song");
+    let ([x, y, _, y1], ..) = d.areas();
+    let mut wheel = |y, up| {
+        d.event(Event::Wheel { x: x + 9, y, up, ctrl: false }, 100.0);
+        d.in_view()
+    };
+    assert_eq!([wheel(y + 9, false), wheel(y + 9, false), wheel(y + 9, false)], [3..17, 6..20, 6..20]);
+    assert_eq!([wheel(y1 + 50, true), wheel(y + 9, true), wheel(y + 9, true)], [6..20, 3..17, 0..14]);
+    assert_eq!(d.chosen(), Some(0));
+}
+
+#[test]
+fn the_scrollbar_moves_the_table() {
+    let mut d = history(100);
+    enter(&mut d, "song");
+    let (_, [x, y0, _, y1], thumb) = d.areas();
+    let (top, high) = thumb.unwrap();
+    assert!(top == y0 && high < (y1 - y0) / 5);
+    let press = |d: &mut HistoryDialog, y| d.event(Event::Press { x: x + 5, y, screen: (0, 0) }, 100.0);
+    let to = |d: &mut HistoryDialog, y| d.event(Event::Move { x: 0, y, screen: (0, 0) }, 100.0);
+    press(&mut d, top + 10);
+    to(&mut d, 5000);
+    assert_eq!(d.in_view(), 86..100);
+    to(&mut d, (y0 + y1 - high) / 2 + 10);
+    assert_eq!(d.in_view(), 43..57);
+    to(&mut d, -500);
+    assert_eq!(d.in_view(), 0..14);
+    d.event(Event::Release { x: 0, y: 0 }, 100.0);
+    to(&mut d, 5000);
+    assert_eq!(d.in_view(), 0..14); // let go
+    press(&mut d, y1 - 2);
+    assert_eq!(d.in_view(), 14..28);
+    press(&mut d, y0 + 1);
+    assert_eq!(d.in_view(), 0..14);
+    let mut few = history(14);
+    enter(&mut few, "song");
+    assert_eq!(few.areas().2, None);
+}
+
+#[test]
+fn a_double_click_opens_spotify() {
+    let mut d = history(3);
+    let ([x, y, ..], ..) = d.areas();
+    let twice = |d: &mut HistoryDialog, row: i32| d.event(Event::DoubleClick { x: x + 9, y: y + 26 * row + 3, screen: (0, 0) }, 100.0);
+    assert_eq!(twice(&mut d, 0), Outcome::Nothing);
+    enter(&mut d, "band");
+    assert_eq!(twice(&mut d, 0), Outcome::Do(Deed::SearchSpotify("Band".into())));
+    assert_eq!(twice(&mut d, 2), Outcome::Do(Deed::SearchSpotify("Song 001 Band".into())));
+    assert_eq!(twice(&mut d, 9), Outcome::Nothing);
+    let (x, y) = d.place_of("Open in Spotify").unwrap();
+    d.event(Event::Press { x, y, screen: (0, 0) }, 100.0);
+    assert_eq!(d.event(Event::Release { x, y }, 100.0), Outcome::Do(Deed::SearchSpotify("Song 001 Band".into())));
+}
+
+#[test]
+fn release_dates_are_written_out() {
+    let (en, tr) = (Lang::En, Lang::Tr);
+    assert_eq!([release_date("2025-03-14", true, en), release_date("2025-03-14", true, tr)], ["14 March 2025", "14 Mart 2025"]);
+    for odd in ["2025", "2025-03", "2025-13-40", "?"] {
+        assert_eq!([release_date(odd, true, en), release_date(odd, false, en)], [odd, odd]);
+    }
+    assert_eq!(release_date("2025-01-01", false, en), "2025-01-01");
 }
 
 #[test]

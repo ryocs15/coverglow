@@ -2,9 +2,11 @@
 
 pub mod alarm;
 pub mod connect;
+pub mod history;
 pub mod recap;
 pub mod search;
 pub mod sheet;
+pub mod song;
 
 use crate::draw::image::Rgba;
 use crate::draw::painter::{Painter, Shape, Style, Ui};
@@ -14,7 +16,7 @@ use crate::palette::{Palette, Rgb as Color, mix};
 use crate::win::window::Event;
 use std::collections::HashMap;
 use crate::widget::card::Card;
-use crate::widget::{Background, Look};
+use crate::widget::{Background, Hit, Look};
 
 /// x0, y0, x1, y1 in the window, physical pixels.
 pub type Area = [i32; 4];
@@ -30,6 +32,8 @@ pub enum Kind {
     Connect,
     Recap,
     Search,
+    Song,
+    History,
 }
 
 /// What only the app can do.
@@ -48,8 +52,14 @@ pub enum Deed {
     /// Play this song, or add it to the queue.
     PlaySong(String),
     QueueSong(String),
-    /// Show it in Spotify.
-    OpenUri(String),
+    /// Show it in Spotify, or this page if there is no Spotify.
+    Show { uri: String, web: Option<String> },
+    /// The playing song's artist or album.
+    OpenPage(Hit),
+    CopyLink(String),
+    SearchSpotify(String),
+    /// The history's index is old by now.
+    RenewIndex,
     /// Go on in the connect window.
     Reconnect,
 }
@@ -142,8 +152,9 @@ pub struct Kit {
     /// Physical pixels per logical one.
     pub s: f64,
     pub pal: Palette,
-    /// The window's colour.
+    /// The window's colour, and that of a line on it.
     pub back: Color,
+    line_ink: Color,
     painter: Painter,
     button: TextFont,
     small: TextFont,
@@ -160,8 +171,9 @@ impl Kit {
         Card { look: &solid, pal: &pal, behind: None }.prepare(&mut painter);
         let font = |px| TextFont::new(&dirs, ui, Weight::Semibold, px, s);
         let back = pal[if ui == Ui::Shadcn { "surface" } else { "surface_high" }];
+        let line_ink = pal[if ui == Ui::Shadcn { "border" } else { "surface_highest" }];
         let (button, small) = (font(13.0), font(12.0));
-        Kit { ui, s, pal, back, painter, button, small, dirs, fonts: HashMap::new() }
+        Kit { ui, s, pal, back, line_ink, painter, button, small, dirs, fonts: HashMap::new() }
     }
 
     pub fn font(&mut self, font: Type) -> &mut TextFont {

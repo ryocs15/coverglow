@@ -5,7 +5,7 @@ use crate::draw::text::FontDirs;
 use crate::lang::{Lang, set_lang};
 use crate::menu::panel::Panel;
 use crate::menu::{Action, MenuState, Page, rows};
-use crate::share::{file_name, link};
+use crate::share::{file_name, song_link};
 use crate::timing::next_due;
 use crate::update::APP_VERSION;
 use crate::widget::{Message, Track, scheme};
@@ -233,6 +233,10 @@ impl<D: Desktop> App<D> {
                 self.close_menu();
                 return self.open_alarm();
             }
+            Action::SearchHistory => {
+                self.close_menu();
+                return self.open_history(now);
+            }
             Action::Search => {
                 self.close_menu();
                 return self.open_search();
@@ -311,9 +315,14 @@ impl<D: Desktop> App<D> {
         }
     }
 
+    /// Spotify's id of the shown song, if Spotify means the same one as the player.
+    pub(super) fn song_id(&self, title: &str) -> Option<String> {
+        self.lists.web.current().filter(|c| c.name == title)?.id
+    }
+
     fn share_link(&mut self, now: f64) {
         let (title, artist) = self.shown_song();
-        if self.d.copy_text(&link(&title, &artist)) {
+        if self.d.copy_text(&song_link(self.song_id(&title).as_deref(), &title, &artist)) {
             let text = self.t("sh_link_ok");
             self.say(Message { icon: '\u{E71B}', text, ..Message::default() }, 1.4, None, now);
         }

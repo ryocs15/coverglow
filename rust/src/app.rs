@@ -1080,7 +1080,7 @@ impl<D: Desktop> App<D> {
                 self.player.hold_playing(playing, now);
                 self.d.send(Command::Toggle);
             }
-            // the cover will open the song's details once those exist
+            Hit::Art if st.ok && !st.title.is_empty() => self.open_song(now),
             Hit::Play | Hit::Open | Hit::Art => self.d.open_spotify(None, None),
             Hit::Prev => self.d.send(Command::Prev),
             Hit::Next => self.d.send(Command::Next),
@@ -1096,7 +1096,7 @@ impl<D: Desktop> App<D> {
     }
 
     /// The artist's or album's page in Spotify; without its address, a search for it.
-    fn open_page(&mut self, hit: Hit) {
+    pub(crate) fn open_page(&mut self, hit: Hit) {
         let (Track::Live(song) | Track::Offline(song)) = self.player.track() else { return };
         if song.title.is_empty() {
             return;

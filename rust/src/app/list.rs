@@ -404,6 +404,7 @@ impl<D: Desktop> App<D> {
                 self.search(&query.unwrap_or_default());
             }
             Hit::Recap => self.open_recap(),
+            Hit::SearchHistory => self.open_history(now),
             Hit::LastYear => {
                 let (live, imported) = (&self.stats.file.days, &self.lists.imported);
                 let song = last_year_today(live, imported, Local::now().date_naive());
