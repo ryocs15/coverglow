@@ -303,6 +303,34 @@ def text(px):
     return out
 
 
+def abstract_cover(rnd, n=300, blur=9):
+    """A made-up album cover: a gradient with circles."""
+    rc = lambda: tuple(rnd.randint(0, 255) for _ in range(3))  # noqa: E731
+    c1, c2, c3 = rc(), rc(), rc()
+    img = Image.new("RGB", (n, n), c1)
+    d = ImageDraw.Draw(img)
+    for i in range(n):
+        d.line((0, i, n, i), fill=tuple(round(a + (b - a) * i / n) for a, b in zip(c1, c2)))
+    for _ in range(7):
+        r, x, y = rnd.randint(n // 10, n // 3), rnd.randint(0, n), rnd.randint(0, n)
+        d.ellipse((x - r, y - r, x + r, y + r), fill=rnd.choice((c2, c3)))
+    return img.filter(ImageFilter.GaussianBlur(blur)) if blur else img
+
+
+@part
+def seed(px):
+    """The colour taken from a cover."""
+    rnd = random.Random(7)
+    covers = [abstract_cover(rnd, rnd.choice((64, 150)), rnd.choice((0, 5))) for _ in range(50)]
+    covers += [noise(rnd, 48, 48, "RGB"), noise(rnd, 90, 20, "RGB"), noise(rnd, 1, 1, "RGB"),
+               abstract_cover(rnd).resize((2000, 10)), abstract_cover(rnd, 640, 18)]
+    covers += [Image.new("RGB", (30, 30), c) for c in ((255, 0, 0), (0, 0, 0), (255, 255, 255), (128, 128, 128), (3, 3, 9))]
+    two = Image.new("RGB", (64, 64), (250, 240, 30))
+    two.paste((20, 20, 160), (0, 0, 64, 33))
+    grey = Image.linear_gradient("L").convert("RGB")
+    return [{"src": px.add(c), "seed": s.seed_from_image(c)} for c in covers + [two, grey]]
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     for name in sys.argv[1:] or PARTS:

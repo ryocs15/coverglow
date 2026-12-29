@@ -4,6 +4,7 @@
 pub mod ft;
 pub mod image;
 pub mod painter;
+pub mod quantize;
 pub mod scale;
 pub mod shapes;
 pub mod text;
