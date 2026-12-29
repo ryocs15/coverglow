@@ -1147,7 +1147,7 @@ fn a_shortcut_shows_what_it_did() {
         let mut t = start(settings, song("S", true));
         t.pass(1.0);
         t.set().desktop_in_front = desktop;
-        t.set().fullscreen = game.then(|| Rect { left: 0, top: 0, right: 1920, bottom: 1080 });
+        t.set().fullscreen = game.then_some(Rect { left: 0, top: 0, right: 1920, bottom: 1080 });
         if inside {
             t.event(Event::Move { x: 372, y: 100, screen: (0, 0) });
         }

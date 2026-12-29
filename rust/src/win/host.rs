@@ -93,10 +93,10 @@ pub fn run_until(app: &mut App<Host>, until: Instant) {
 /// Wait for the next event or the next thing to do.
 fn step(app: &mut App<Host>) {
     let wait = (app.due() - monotonic()).max(0.0);
-    if let Some((hwnd, e)) = next_event(Instant::now() + Duration::from_secs_f64(wait)) {
-        if let Some(pane) = app.host().pane_of(hwnd) {
-            app.event(pane, e, monotonic());
-        }
+    if let Some((hwnd, e)) = next_event(Instant::now() + Duration::from_secs_f64(wait))
+        && let Some(pane) = app.host().pane_of(hwnd)
+    {
+        app.event(pane, e, monotonic());
     }
     let now = monotonic();
     if app.due() <= now {
