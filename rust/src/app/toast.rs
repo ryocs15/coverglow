@@ -39,6 +39,8 @@ pub(super) struct Toast {
     /// The last song a toast was for; None: none seen yet.
     seen: Option<(String, String)>,
     pub last_message: String,
+    /// What a click on the message looks for in Spotify.
+    pub search: Option<String>,
 }
 
 impl<D: Desktop> App<D> {
@@ -108,6 +110,7 @@ impl<D: Desktop> App<D> {
             }
         };
         let t = &mut self.toast;
+        t.search = None;
         (t.song, t.at, t.fullscreen, t.hold) = (song, at, fullscreen.is_some(), hold);
         t.offset = if top { -14.0 } else { 14.0 } * s; // it slides in from the near edge
         t.target = 255;
@@ -195,9 +198,11 @@ impl<D: Desktop> App<D> {
             self.toast.until = now + 0.6;
             return;
         }
-        let open = self.toast.song && is_on(&self.cfg, "toast_open");
+        let (search, open) = (self.toast.search.take(), self.toast.song && is_on(&self.cfg, "toast_open"));
         self.hide_toast(now);
-        if open {
+        if let Some(query) = search {
+            self.search(&query);
+        } else if open {
             self.d.open_spotify(None, None);
         }
     }
@@ -211,6 +216,7 @@ impl<D: Desktop> App<D> {
             Shortcut::Prev => self.act(Hit::Prev, now),
             Shortcut::Louder => self.change_volume(0.05, now),
             Shortcut::Softer => self.change_volume(-0.05, now),
+            Shortcut::Like => return self.like_shortcut(now),
         }
         self.render(now);
         self.tell_shortcut(s, now);
@@ -245,6 +251,7 @@ impl<D: Desktop> App<D> {
             }
             _ if is_on(&self.cfg, "notify") => return, // the new song's toast says it
             Shortcut::Next => (Message { icon: icon::NEXT, text: say("hk_next"), ..Message::default() }, 0.9),
+            Shortcut::Like => return, // it has its own
             Shortcut::Prev => (Message { icon: icon::PREV, text: say("hk_prev"), ..Message::default() }, 0.9),
         };
         self.say(m, seconds, fullscreen, now);

@@ -714,7 +714,7 @@ def mini(px):
 
 
 # rows whose features come in later stages (or, "Start with Windows", not in dev builds): greyed out
-MENU_LATER = ("p_dev", "a_hist", "p_acc", "t_list", "s_rows", "t_mem", "t_start")
+MENU_LATER = ("a_hist", "a_imp", "a_impdel", "t_start")
 
 
 @part
@@ -746,7 +746,7 @@ def menu(px):
     s.MenuPanel.items = items
 
     def add(page, look=None, cfg=None, hover=None, scroll=0.0, mini=False, sleep=None, choice=0, slide=None,
-            at=(500, 200), area=(0, 0, 1920, 1040), before=()):
+            at=(500, 200), area=(0, 0, 1920, 1040), before=(), connected=False, devices=None, imported=False):
         look = LOOK | (look or {}) | {"mini": mini}
         dpi = look.get("dpi", 1)
         look = dict(look, scale=round(0.85 * dpi, 4))
@@ -754,7 +754,7 @@ def menu(px):
         app.set(look, VIEW | {"sleep": sleep}, STRIP, None, wallpaper(rnd, 40, 40).resize((700, 500)))
         a.cfg.update(settings, scale=0.85)
         a.dpi, a.WMAX, a.HMAX = dpi, 700, 500
-        a.web.connected = False
+        a.web.connected, a.web.disconnect, a.imported = connected, None, {"2025-01-01": {}} if imported else {}
         a.sleep_end, a.sleep_choice, a.pal_to = 1.0 if sleep else None, choice, a.pal
         a._render_mini() if mini else a._render_base(True, [], None)   # sets the card's STYLE flags
         m = object.__new__(s.MenuPanel)
@@ -764,7 +764,7 @@ def menu(px):
             "seg": ("segoeui.ttf", 12), "segb": ("seguisb.ttf", 12), "tiny": ("segoeui.ttf", 10)}.items()}
         m.F = {k: s.TextFont(n, p, dpi, bold=b) for k, (n, p, b) in m._font_spec.items()}
         m.pages = ["main"] if page == "main" else ["main", page]
-        m.scroll, m.hover, m.hits, m.devices, m.anchor = 0.0, None, [], None, at
+        m.scroll, m.hover, m.hits, m.devices, m.anchor = 0.0, None, [], devices, at
         wa = SimpleNamespace(left=area[0], top=area[1], right=area[2], bottom=area[3])
         s.MenuPanel._work_area = staticmethod(lambda x, y: wa)
         m.max_h = (wa.bottom - wa.top) / dpi - 2 * m.M - 8
@@ -800,7 +800,7 @@ def menu(px):
         h = round((m.vh + 2 * m.M) * dpi)
         out.append({"page": page, "look": look, "dpi": dpi, "cfg": {k: v for k, v in dict(a.cfg).items() if k in base or k in
                     ("ui", "theme", "accent", "bg", "scale")}, "seed": a.seed, "hover": hover, "scroll": scroll, "mini": mini, "sleep": sleep,
-                    "choice": choice, "at": at, "area": area, "before": before, "slide": slide, "first": base | (cfg or {}),
+                    "choice": choice, "connected": connected, "devices": devices, "imported": imported, "at": at, "area": area, "before": before, "slide": slide, "first": base | (cfg or {}),
                     "behind": behind[size][1] if look["bg"] == "glass" else None, "rows": rows, "pos": pos, "vh": m.vh,
                     "hits": [h_[:5] for h_ in m.hits], "out": px.add(img.crop((0, 0, m.WM, h)))})
     for ui in ("material", "shadcn", "neu"):
@@ -817,6 +817,13 @@ def menu(px):
         for t in (0.0, 0.05, 0.2, 0.35, 0.5):
             add("look", {"ui": ui}, {"idle_opacity": 80}, slide=("idle_opacity", 30, t))
         add("look", {"ui": ui}, scroll=130.0, area=(0, 0, 1000, 480), at=(300, 100))
+        for light, found in ((False, True), (True, True), (False, False)):
+            look = {"ui": ui, "light": light, "lang": "tr" if light else "en"}
+            add("account", look, connected=found, imported=light, hover="a_disc" if light else None)
+            add("main", look, connected=found)
+            tv = {"id": "b", "name": "Oturma Odası TV \u30c6\u30ec\u30d3 with a name that is far too long", "type": "TV", "active": light}
+            for devices in ([{"id": "a", "name": "PC", "type": "Computer", "active": True}, tv] if found else [], None, "need", "err"):
+                add("devices", look, connected=devices != "need", devices=devices, hover="r_dev1" if devices and light else None)
     add("main", {"accent": "blue"}, mini=True)
     for page in pages:
         add(page, {"lang": "tr", "accent": "purple"}, other, sleep=7, choice=15)

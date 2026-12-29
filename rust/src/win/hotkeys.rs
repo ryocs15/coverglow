@@ -4,8 +4,8 @@ use crate::log::log;
 use crate::menu::KEYS;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_DOWN, VK_LEFT, VK_P,
-    VK_RIGHT, VK_UP,
+    HOT_KEY_MODIFIERS, MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_DOWN, VK_L, VK_LEFT,
+    VK_P, VK_RIGHT, VK_S, VK_UP,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -15,15 +15,23 @@ pub enum Shortcut {
     Prev,
     Louder,
     Softer,
+    Like,
 }
 
-/// In the order of menu::KEYS; search and like come with their stages.
-const ALL: [Shortcut; 5] =
-    [Shortcut::Play, Shortcut::Next, Shortcut::Prev, Shortcut::Louder, Shortcut::Softer];
+/// In the order of menu::KEYS; None: search comes with stage 6.
+const ALL: [Option<Shortcut>; KEYS.len()] = [
+    Some(Shortcut::Play),
+    Some(Shortcut::Next),
+    Some(Shortcut::Prev),
+    Some(Shortcut::Louder),
+    Some(Shortcut::Softer),
+    None,
+    Some(Shortcut::Like),
+];
 
 /// The shortcut with this number (1, 2, ...).
 pub fn by_id(id: usize) -> Option<Shortcut> {
-    ALL.get(id.checked_sub(1)?).copied()
+    *ALL.get(id.checked_sub(1)?)?
 }
 
 /// False: another program has these keys.
@@ -40,9 +48,10 @@ pub fn unregister(hwnd: HWND, id: i32) {
 pub fn register_all(hwnd: HWND) {
     let once = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT; // the volume keys repeat while held
     let repeat = MOD_CONTROL | MOD_ALT;
-    let keys = [(once, VK_P), (once, VK_RIGHT), (once, VK_LEFT), (repeat, VK_UP), (repeat, VK_DOWN)];
+    let keys: [_; KEYS.len()] =
+        [(once, VK_P), (once, VK_RIGHT), (once, VK_LEFT), (repeat, VK_UP), (repeat, VK_DOWN), (once, VK_S), (once, VK_L)];
     let mut taken = Vec::new();
-    for (i, (with, key)) in keys.into_iter().enumerate() {
+    for (i, (with, key)) in keys.into_iter().enumerate().filter(|(i, _)| ALL[*i].is_some()) {
         unregister(hwnd, i as i32 + 1);
         if !register(hwnd, i as i32 + 1, with, key.0) {
             taken.push(KEYS[i].0);

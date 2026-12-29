@@ -15,9 +15,10 @@ use coverglow::dialog::alarm::Spot;
 use coverglow::palette::Rgb as Color;
 use coverglow::win::hotkeys::Shortcut;
 use coverglow::win::window::{Event, Key};
-use coverglow::net::Request;
+use coverglow::net::{Http, Method, Net, Request};
 use coverglow::stats::StatsFile;
 use coverglow::summary::Period;
+use coverglow::web::Settings;
 use coverglow::widget::{Hit, Tab, Top};
 use http::FakeHttp;
 use serde_json::{Value, json};
@@ -39,6 +40,8 @@ struct World {
     st: TrackState,
     commands: Vec<Command>,
     opened: Vec<Option<String>>,
+    /// Pages shown in the browser.
+    browser: Vec<String>,
     volume: Option<f64>,
     peak: f64,
     light: bool,
@@ -244,6 +247,9 @@ impl Desktop for Fake {
     }
     fn open_spotify(&mut self, uri: Option<&str>, _: Option<&str>) {
         self.0.borrow_mut().opened.push(uri.map(String::from));
+    }
+    fn open_url(&mut self, url: &str) {
+        self.0.borrow_mut().browser.push(url.into());
     }
     fn prefers_light(&self) -> bool {
         self.0.borrow().light
@@ -1294,6 +1300,9 @@ fn spotify(r: &Request) -> http::Answer {
     } else if url.contains("/me/playlists") {
         let list = |i: u64| json!({"name": format!("List {i}"), "uri": format!("spotify:playlist:{i}"), "tracks": {"total": i}, "images": []});
         http::ok(json!({"items": (0..7).map(list).collect::<Vec<_>>(), "next": null}))
+    } else if url.contains("/me/player/devices") {
+        let device = |id: &str, on: bool| json!({"id": id, "name": id.to_uppercase(), "type": "Speaker", "is_active": on});
+        http::ok(json!({"devices": [device("pc", true), device("tv", false)]}))
     } else if url.contains("/me/player/play") {
         http::status(404)
     } else if url.contains("lrclib.net") {
@@ -1544,4 +1553,217 @@ fn a_new_song_enters_the_history_once() {
     let history = read_json(&t.dir.path().join("history.json")).unwrap();
     assert_eq!(history.as_array().unwrap().len(), 2);
     assert_eq!(history[0]["title"], "T");
+}
+
+// ---- the account
+
+fn en(key: &str) -> String {
+    coverglow::lang::t_in(coverglow::lang::Lang::En, key, &[])
+}
+
+/// The addresses asked for with this method (and what was sent).
+fn asked(net: &FakeHttp, method: Method, part: &str) -> Vec<String> {
+    let seen = net.seen.lock().unwrap();
+    seen.iter().filter(|(m, url, _)| *m == method && url.contains(part)).map(|(_, url, body)| format!("{url}{body}")).collect()
+}
+
+const GAME: Rect = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+
+#[test]
+fn connecting_opens_the_browser_and_tells_how_it_went() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let settings = json!({"client_id": "0123456789abcdef", "show_queue": true});
+    let net = FakeHttp::new(|r| match http::is_token(r) {
+        true => http::ok(json!({"access_token": "a", "refresh_token": "rt", "scope": coverglow::web::SCOPES})),
+        false => spotify(r),
+    });
+    let mut t = start_online(tempfile::tempdir().unwrap(), settings, song("S", true), net);
+    t.app.login = Settings { port, patience: std::time::Duration::from_secs(20) };
+    t.pass(1.0);
+    t.click_on(Hit::Connect);
+    assert_eq!(t.app.last_message(), en("auth_wait"));
+    t.wait("the page", |t| t.w().browser.len() == 1);
+    let state = t.w().browser[0].split("state=").nth(1).unwrap().split('&').next().unwrap().to_string();
+    let visit = |path: String| Net::new().send(&Request::get(format!("http://127.0.0.1:{port}{path}"))).unwrap();
+    visit(format!("/callback?error=access_denied&state={state}"));
+    t.wait("the refusal", |t| t.app.last_message() == en("auth_denied"));
+
+    // once more, from the menu
+    t.open_menu();
+    t.choose(&en("mn_account"));
+    t.choose(&en("m_connect"));
+    assert!(!t.menu_open());
+    t.wait("the page again", |t| t.w().browser.len() == 2);
+    let state = t.w().browser[1].split("state=").nth(1).unwrap().split('&').next().unwrap().to_string();
+    visit(format!("/callback?code=c&state={state}"));
+    t.wait("the good end", |t| t.app.last_message() == en("dlg_ok"));
+    t.wait("the queue", |t| t.app.place_of(Hit::Row(0)).is_some());
+    t.open_menu();
+    t.choose(&en("mn_account"));
+    t.choose(&en("m_disconnect"));
+    assert!(t.menu_open() && t.app.menu_row(&en("m_connect")).is_some());
+    assert_eq!(t.cfg("refresh_token"), Value::Null);
+}
+
+#[test]
+fn connecting_without_a_client_id_says_so() {
+    let mut t = start(json!({"show_queue": true}), song("S", true));
+    t.pass(1.0);
+    t.click_on(Hit::Connect);
+    assert_eq!(t.app.last_message(), en("dlg_invalid"));
+    t.pass(1.0);
+    assert!(t.w().browser.is_empty());
+}
+
+#[test]
+fn the_heart_likes_and_unlikes() {
+    let (mut t, net) = online(json!({}), song("S", true)); // liked, says Spotify
+    t.wait("the like state", |t| t.app.liked());
+    t.pass(1.0);
+    let full = t.w().full;
+    t.click_on(Hit::Like);
+    assert!(!t.app.liked() && t.w().full > full); // at once
+    t.wait("the request", |_| asked(&net, Method::Delete, "/me/library").len() == 1);
+    t.click_on(Hit::Like);
+    assert!(t.app.liked());
+    t.wait("the second request", |_| asked(&net, Method::Put, "/me/library").len() == 1);
+    assert!(asked(&net, Method::Put, "/me/library")[0].ends_with("spotify%3Atrack%3As"));
+}
+
+#[test]
+fn the_like_shortcut_shows_a_heart() {
+    let (mut t, net) = online(json!({"osd": false}), song("S", true));
+    t.wait("the like state", |t| t.app.liked());
+    t.event(Event::Shortcut(Shortcut::Like));
+    assert_eq!(t.app.last_message(), format!("{} · S", en("osd_unliked")));
+    t.set().fullscreen = Some(GAME);
+    t.event(Event::Shortcut(Shortcut::Like));
+    assert_eq!(t.app.last_message(), format!("{} · S", en("osd_liked")));
+    t.pass(0.5);
+    assert!(t.toast().0 && t.w().toast.as_ref().unwrap().through);
+    // Spotify doesn't tell yet that this song is playing
+    t.set().st = song("New", true);
+    t.pass(1.0);
+    let before = net.count("/me/player/queue");
+    t.event(Event::Shortcut(Shortcut::Like));
+    assert_eq!(t.app.last_message(), en("like_wait"));
+    t.wait("the question", |_| net.count("/me/player/queue") > before);
+}
+
+#[test]
+fn liking_without_permission_connects_again() {
+    let settings = json!({"client_id": "0123456789abcdef", "scopes": "user-read-currently-playing"});
+    let (mut t, net) = online(settings, song("S", true));
+    t.app.login = Settings { port: 0, ..Settings::default() };
+    t.pass(1.0);
+    for shortcut in [false, true] {
+        if shortcut { t.event(Event::Shortcut(Shortcut::Like)) } else { t.click_on(Hit::Like) }
+        assert_eq!(t.app.last_message(), en("auth_wait"));
+        t.wait("the page", |t| t.w().browser.len() == 1 + shortcut as usize);
+    }
+    assert_eq!(net.count("/me/library"), 0);
+}
+
+#[test]
+fn a_device_gets_the_music() {
+    let (mut t, net) = online(json!({}), song("S", true));
+    t.pass(1.0);
+    t.open_menu();
+    t.choose(&en("m_devices"));
+    t.wait("the devices", |t| t.app.menu_row("TV").is_some());
+    let drawn = t.w().menu.as_ref().unwrap().drawn;
+    assert!(drawn >= 3, "the page, and again with the devices: {drawn}");
+    assert_eq!(net.count("/me/player/devices"), 1); // devices_load_when_the_page_opens
+    t.choose("TV");
+    assert!(!t.menu_open());
+    t.wait("the request", |_| !asked(&net, Method::Put, "/me/player").is_empty());
+    let sent = &asked(&net, Method::Put, "/me/player")[0];
+    assert!(sent.contains(r#""device_ids":["tv"]"#) && sent.contains(r#""play":true"#), "{sent}");
+}
+
+#[test]
+fn a_device_without_permission_connects_again() {
+    let settings = json!({"client_id": "0123456789abcdef", "scopes": "user-read-playback-state"});
+    let (mut t, net) = online(settings, song("S", true));
+    t.app.login = Settings { port: 0, ..Settings::default() };
+    t.pass(1.0);
+    t.open_menu();
+    t.choose(&en("m_devices"));
+    t.wait("the devices", |t| t.app.menu_row("TV").is_some());
+    t.choose("TV");
+    assert_eq!(t.app.last_message(), en("auth_wait"));
+    assert!(asked(&net, Method::Put, "/me/player").is_empty());
+}
+
+#[test]
+fn the_artist_page_opens_directly_when_linked() {
+    let (mut t, _) = online(json!({}), song("S", true));
+    t.wait("the like state", |t| t.app.liked()); // then it also knows the song
+    t.click_on(Hit::Artist);
+    t.click_on(Hit::Album);
+    t.set().st = song("Other", true); // Spotify still tells about the old song
+    t.pass(1.0);
+    t.click_on(Hit::Artist);
+    let want = ["spotify:artist:1", "spotify:album:1", "spotify:search:Nova%20Harbor"];
+    assert_eq!(t.w().opened, want.map(|u| Some(u.to_string())));
+}
+
+/// A song was heard a year ago today.
+fn with_memory(playing: bool) -> Test {
+    let dir = tempfile::tempdir().unwrap();
+    let today = chrono::Local::now().date_naive();
+    let day = chrono::Datelike::with_year(&today, chrono::Datelike::year(&today) - 1).unwrap_or(today - chrono::Days::new(366));
+    let heard = json!({"sec": 100.0, "plays": 1, "artists": {"A": 100.0}, "tracks": {"T\tA": 100.0}});
+    std::fs::write(dir.path().join("stats.json"), json!({"days": {day.to_string(): heard}}).to_string()).unwrap();
+    start_in(dir, json!({"wave": false}), song("S", playing)) // nothing moves: long waits are quick
+}
+
+#[test]
+fn on_this_day_shows_once_a_day() {
+    let title = en("lastyear").to_uppercase();
+    let mut t = with_memory(false);
+    t.pass(60.0);
+    assert_eq!(t.app.last_message(), ""); // only while music plays
+    let mut t = with_memory(true);
+    t.pass(7.0);
+    assert_eq!(t.app.last_message(), ""); // not right at the start
+    t.pass(2.0);
+    assert_eq!(t.app.last_message(), title);
+    let today = chrono::Local::now().date_naive().to_string();
+    assert_eq!(read_json(&t.dir.path().join("config.json")).unwrap()["memory_day"], today);
+    let drawn = t.toast().1;
+    t.pass(120.0);
+    assert_eq!(t.toast(), (false, drawn));
+
+    let mut t = with_memory(true);
+    t.app.config().set("memory", json!(false));
+    t.pass(60.0);
+    assert_eq!(t.app.last_message(), "");
+
+    // it waits for a good moment
+    let mut t = with_memory(true);
+    t.set().fullscreen = Some(GAME);
+    t.pass(20.0);
+    t.set().fullscreen = None;
+    t.event(Event::Move { x: 372, y: 100, screen: (0, 0) });
+    t.pass(40.0);
+    assert_eq!(t.app.last_message(), "");
+    t.event(Event::Leave);
+    t.pass(40.0);
+    assert_eq!(t.app.last_message(), title);
+}
+
+#[test]
+fn a_click_on_it_searches_the_song() {
+    let mut t = with_memory(true);
+    t.pass(9.0);
+    t.toast_event(100);
+    assert_eq!(t.w().opened, [Some("spotify:search:T%20A".into())]);
+    t.pass(2.0);
+    // another message doesn't inherit it
+    t.open_menu();
+    t.choose("Share");
+    t.choose("Copy link");
+    t.toast_event(100);
+    assert_eq!(t.w().opened.len(), 1);
 }

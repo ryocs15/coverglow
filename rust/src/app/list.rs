@@ -35,7 +35,7 @@ pub(super) struct Lists {
     pub web: Arc<Web>,
     lyrics: Lyrics,
     history: History,
-    imported: Days,
+    pub imported: Days,
     /// First row shown of Recent and Playlists.
     first: usize,
     thumbs: Thumbs,

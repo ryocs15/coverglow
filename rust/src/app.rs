@@ -1,5 +1,6 @@
 //! The widget's life: what happens each tick and on each mouse event, and when to draw.
 
+mod account;
 mod dialog;
 mod list;
 mod menu;
@@ -27,7 +28,9 @@ use crate::timing::{FRAME_MS, next_due};
 use crate::widget::{
     BAR_X0, BAR_X1, Background, CARD_R, Hit, HitBox, LAM, Look, MINI_H, Message, Song, Strip, TOTAL_H, Track, View, W, Widget,
 };
+use crate::web::Settings;
 use crate::win::desktop::{Monitor, Rect, keep_visible, monitor_at};
+use crate::win::spotify::search_links;
 use crate::win::window::Event;
 use serde_json::{Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -107,6 +110,8 @@ pub trait Desktop {
     /// Save a share card among the user's pictures.
     fn save_card(&mut self, name: &str, img: &Rgb) -> bool;
     fn open_spotify(&mut self, uri: Option<&str>, web_url: Option<&str>);
+    /// Show a page in the browser.
+    fn open_url(&mut self, url: &str);
     fn prefers_light(&self) -> bool;
     fn wallpaper_changed(&mut self) -> bool;
     /// The blurred wallpaper behind a part of the screen.
@@ -170,6 +175,9 @@ pub struct App<D> {
     player: Player,
     stats: LiveStats,
     lists: list::Lists,
+    account: account::Account,
+    /// How to log in (tests use another port).
+    pub login: Settings,
     /// Of everything shown, in logical pixels.
     height: f64,
 
@@ -308,6 +316,8 @@ impl<D: Desktop> App<D> {
         let mut app = App {
             stats: LiveStats::load(&paths.stats),
             lists: list::Lists::new(&paths, &cfg, http),
+            account: account::Account::new(now),
+            login: Settings::default(),
             height: widget.height(None),
             sound: Sound::new(&cfg),
             toast: toast::Toast::default(),
@@ -496,6 +506,8 @@ impl<D: Desktop> App<D> {
         self.feed_lists(now, playing);
         self.remember_song(now, pos, end);
         self.toast_song(now);
+        self.follow_login(now);
+        self.remember_last_year(now, playing);
         self.follow_volume(now, playing);
 
         // if Leave got lost (e.g. another window came between), the window under the mouse tells
@@ -822,8 +834,8 @@ impl<D: Desktop> App<D> {
                 playing,
                 shuffle,
                 repeat,
-                liked: false, // likes need the Spotify account
-                can_like: false,
+                liked: self.liked(),
+                can_like: self.lists.web.can_like(),
                 hover: self.hover,
                 pressed: self.pressed,
                 volume,
@@ -1059,17 +1071,28 @@ impl<D: Desktop> App<D> {
             // off, the list, this song
             Hit::Repeat => self.d.send(Command::Repeat([2, 0, 1][st.repeat.min(2) as usize])),
             Hit::Artist | Hit::Album => self.open_page(hit),
-            Hit::Like | Hit::Seek | Hit::Connect => {}
+            Hit::Like => _ = self.like(now),
+            Hit::Connect => self.connect(now),
+            Hit::Seek => {}
             _ => self.act_list(hit, now),
         }
     }
 
-    /// The artist's or album's page in Spotify, by searching for it.
+    /// The artist's or album's page in Spotify; without its address, a search for it.
     fn open_page(&mut self, hit: Hit) {
         let (Track::Live(song) | Track::Offline(song)) = self.player.track() else { return };
-        let query = if hit == Hit::Artist { song.artist.into() } else { format!("{} {}", song.album, song.artist) };
-        if !song.title.is_empty() {
-            self.search(&query);
+        if song.title.is_empty() {
+            return;
+        }
+        let known = self.lists.web.current().filter(|c| c.name == song.title);
+        let (query, uri) = if hit == Hit::Artist {
+            (song.artist.into(), known.and_then(|c| c.artist_uri))
+        } else {
+            (format!("{} {}", song.album, song.artist), known.and_then(|c| c.album_uri))
+        };
+        match uri {
+            Some(uri) => self.d.open_spotify(Some(&uri), Some(&search_links(&query).1)),
+            None => self.search(&query),
         }
     }
 

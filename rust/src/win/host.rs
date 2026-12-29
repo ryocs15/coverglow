@@ -296,6 +296,10 @@ impl Desktop for Host {
         spotify::open_spotify(uri, web_url);
     }
 
+    fn open_url(&mut self, url: &str) {
+        spotify::open_url(url);
+    }
+
     fn prefers_light(&self) -> bool {
         desktop::system_prefers_light()
     }

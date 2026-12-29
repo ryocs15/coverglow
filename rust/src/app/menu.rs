@@ -32,6 +32,8 @@ pub(super) struct Menu {
     slide_due: Option<f64>,
     /// Look for clicks elsewhere: without the keyboard, Windows doesn't tell about them.
     watch_due: f64,
+    /// Version of the account's data that was drawn.
+    web: u64,
     was_down: bool,
     /// The keyboard went elsewhere: close if it is still gone then.
     focus_due: Option<f64>,
@@ -57,6 +59,7 @@ impl<D: Desktop> App<D> {
             fade_due: Some(now),
             slide_due: None,
             watch_due: now + 0.04,
+            web: 0,
             was_down: true,
             focus_due: None,
         });
@@ -87,6 +90,9 @@ impl<D: Desktop> App<D> {
             sleep_choice: self.sound.sleep_choice(),
             apps,
             startup: None,
+            connected: self.lists.web.session().connected(),
+            devices: self.lists.web.devices(),
+            imported: !self.lists.imported.is_empty(),
         }
     }
 
@@ -95,11 +101,13 @@ impl<D: Desktop> App<D> {
         if page == Page::Duck {
             self.sounding = self.d.sounding(now);
         }
+        let web = self.lists.web.version();
         let rows = rows(page, &self.menu_state(now));
         let look = self.look();
         let pal = scheme(&look, self.widget.seed()); // already the new colours while the widget's fade
         let ms = self.frame_ms();
         let Some(menu) = &mut self.menu else { return };
+        menu.web = web;
         let picture = menu.panel.draw(&rows, &look, &pal, &mut |area| self.d.behind(area), now);
         let due = menu.slide_due.take().unwrap_or(now);
         menu.slide_due = picture.moving.then(|| next_due(due, now, ms));
@@ -120,7 +128,12 @@ impl<D: Desktop> App<D> {
                 return self.close_menu();
             }
             menu.was_down = down;
+            let account = matches!(menu.panel.page(), Page::Devices | Page::Account);
+            if account && menu.web != self.lists.web.version() {
+                self.draw_menu(now);
+            }
         }
+        let Some(menu) = &mut self.menu else { return };
         if menu.focus_due.is_some_and(|t| t <= now) {
             menu.focus_due = None;
             if !self.d.menu_has_focus() {
@@ -140,6 +153,9 @@ impl<D: Desktop> App<D> {
                     self.d.set_alpha(Pane::Menu, a);
                 }
                 Some(Fade::Page(page)) => {
+                    if page == Some(Page::Devices) {
+                        self.lists.web.load_devices();
+                    }
                     match page {
                         Some(page) => menu.panel.show_page(page),
                         None => _ = menu.panel.back(),
@@ -217,6 +233,14 @@ impl<D: Desktop> App<D> {
                 self.close_menu();
                 return self.open_alarm();
             }
+            Action::Connect => {
+                self.close_menu();
+                return self.connect(now);
+            }
+            Action::Transfer(id) => {
+                self.close_menu();
+                return self.transfer(&id, now);
+            }
             Action::ShareLink => {
                 self.close_menu();
                 return self.share_link(now);
@@ -268,6 +292,7 @@ impl<D: Desktop> App<D> {
                 };
                 self.show_song_toast(&song, None, now);
             }
+            Action::Disconnect => self.lists.web.disconnect(),
             Action::Startup(_) => {}
         }
         self.render(now);

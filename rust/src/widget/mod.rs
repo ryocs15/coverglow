@@ -48,7 +48,7 @@ const CTRL_CY: f64 = 228.0;
 const CX: f64 = W / 2.0;
 
 /// Segoe Fluent Icons.
-mod icon {
+pub(crate) mod icon {
     pub const PLAY: char = '\u{F5B0}';
     pub const PAUSE: char = '\u{E769}';
     pub const PREV: char = '\u{E892}';

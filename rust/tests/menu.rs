@@ -9,6 +9,7 @@ use coverglow::menu::panel::Panel;
 use coverglow::menu::{Action, MenuState, Page, Row, Tail, rows};
 use coverglow::palette::accent;
 use coverglow::widget::{Background, Look, scheme};
+use coverglow::web::{Device, Devices};
 use coverglow::win::desktop::Rect;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -25,6 +26,8 @@ fn page(name: &str) -> Page {
         "alarm" => Page::Alarm,
         "lang" => Page::Language,
         "share" => Page::Share,
+        "devices" => Page::Devices,
+        "account" => Page::Account,
         other => panic!("{other}"),
     }
 }
@@ -37,6 +40,11 @@ fn settings(values: &Value) -> Config {
     cfg
 }
 
+fn device(d: &Value) -> Device {
+    let text = |key: &str| d[key].as_str().unwrap().to_string();
+    Device { id: text("id"), name: text("name"), kind: text("type"), active: d["active"] == true }
+}
+
 fn state<'a>(c: &Value, cfg: &'a Config) -> MenuState<'a> {
     MenuState {
         cfg,
@@ -46,6 +54,14 @@ fn state<'a>(c: &Value, cfg: &'a Config) -> MenuState<'a> {
         sleep_choice: c["choice"].as_u64().unwrap() as u32,
         apps: ["discord.exe", "game.exe", "zoom.exe"].map(String::from).to_vec(),
         startup: None,
+        connected: c["connected"] == true,
+        imported: c["imported"] == true,
+        devices: match &c["devices"] {
+            Value::Null => Devices::Loading,
+            Value::Array(all) => Devices::Found(all.iter().map(device).collect()),
+            other if other == "need" => Devices::Need,
+            _ => Devices::Failed,
+        },
     }
 }
 

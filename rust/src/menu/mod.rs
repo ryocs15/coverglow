@@ -7,6 +7,7 @@ use crate::config::Config;
 use crate::lang::{Lang, t_in};
 use crate::palette::{ACCENTS, Seed};
 use crate::update::APP_VERSION;
+use crate::web::Devices;
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,6 +22,8 @@ pub enum Page {
     Alarm,
     Language,
     Share,
+    Devices,
+    Account,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -38,6 +41,11 @@ pub enum Action {
     Alarm(bool),
     /// Choose the alarm's time in a window.
     AlarmTime,
+    /// Log in to Spotify, also once more.
+    Connect,
+    Disconnect,
+    /// Play on the device with this id.
+    Transfer(String),
     /// Lower Spotify while this app makes sound, or don't.
     DuckApp(String, bool),
     PreviewToast,
@@ -94,6 +102,11 @@ pub struct MenuState<'a> {
     pub apps: Vec<String>,
     /// Does it start with Windows? None: this build must not.
     pub startup: Option<bool>,
+    /// Logged in to Spotify.
+    pub connected: bool,
+    pub devices: Devices,
+    /// There is data from Spotify's export.
+    pub imported: bool,
 }
 
 /// Global shortcuts: the keys and the name of what they do.
@@ -130,6 +143,7 @@ mod icon {
     pub const CLOSE: char = '\u{E711}';
     pub const LINK: char = '\u{E71B}';
     pub const PICTURE: char = '\u{E91B}';
+    pub const IMPORT: char = '\u{E8B5}';
 }
 
 fn choice(label: String, options: Vec<(String, Action)>, selected: Option<usize>) -> Row {
@@ -233,6 +247,8 @@ pub fn rows(page: Page, s: &MenuState) -> Vec<Row> {
         Page::Alarm => [title("m_alarm"), alarm_page(s)].concat(),
         Page::Language => [title("mn_language"), language_page(s)].concat(),
         Page::Share => [title("mn_share"), share_page(s)].concat(),
+        Page::Devices => [title("m_devices"), devices_page(s)].concat(),
+        Page::Account => [title("mn_account"), account_page(s)].concat(),
     }
 }
 
@@ -261,14 +277,13 @@ fn main_page(s: &MenuState) -> Vec<Row> {
         s.header("mh_play"),
         s.page(icon::MOON, "m_sleep", sleep.unwrap_or_else(|| s.t("off")), Page::Sleep),
         s.page(icon::CLOCK, "m_alarm", if alarm_on { alarm } else { s.t("off") }, Page::Alarm),
-        // these two: stages 5 and 6
-        only_if(false, s.page(icon::DEVICE, "m_devices", nothing(), Page::Main)),
-        only_if(false, s.action(icon::HISTORY, "hs_menu", Action::Back)),
+        s.page(icon::DEVICE, "m_devices", nothing(), Page::Devices),
+        only_if(false, s.action(icon::HISTORY, "hs_menu", Action::Back)), // stage 6
         s.page(icon::SPEAKER, "mn_duck", duck, Page::Duck),
         s.header("mh_app"),
         s.page(icon::BELL, "mn_notif", s.on_off(s.on("notify")), Page::Notifications),
         s.page(icon::KEYBOARD, "m_hotkeys", s.on_off(s.on("hotkeys")), Page::Keys),
-        only_if(false, s.page(icon::PERSON, "mn_account", s.t("acc_off"), Page::Main)), // stage 5
+        s.page(icon::PERSON, "mn_account", s.t(if s.connected { "acc_on" } else { "acc_off" }), Page::Account),
         s.page(icon::GLOBE, "mn_language", language.into(), Page::Language),
         Row::Line,
         Row::Item {
@@ -339,9 +354,8 @@ fn widget_page(s: &MenuState) -> Vec<Row> {
         only_if(s.on("wave"), s.toggle("m_react", "react")),
         s.setting("m_fps", "fps", vec![(json!(30), s.t("fps_30")), (json!(60), s.t("fps_60"))]),
         s.header("mh_list"),
-        // the list comes in stage 5
-        only_if(false, list),
-        only_if(false, s.setting("m_rows_s", "queue_rows", (2..=5).map(|n| (json!(n), n.to_string())).collect())),
+        list,
+        s.setting("m_rows_s", "queue_rows", (2..=5).map(|n| (json!(n), n.to_string())).collect()),
     ]
 }
 
@@ -360,7 +374,7 @@ fn notifications_page(s: &MenuState) -> Vec<Row> {
         only_if(notify, s.toggle("m_topen", "toast_open")),
         only_if(notify, s.action(icon::BELL, "m_tprev", Action::PreviewToast)),
         s.header("mh_remind"),
-        only_if(false, s.toggle("m_memory", "memory")), // needs the stats: stage 5
+        s.toggle("m_memory", "memory"),
     ]
 }
 
@@ -454,4 +468,41 @@ fn share_page(s: &MenuState) -> Vec<Row> {
         s.action(icon::LINK, "sh_link", Action::ShareLink),
         s.action(icon::PICTURE, "sh_card", Action::ShareCard),
     ]
+}
+
+fn devices_page(s: &MenuState) -> Vec<Row> {
+    match &s.devices {
+        Devices::Loading => vec![s.info("loading")],
+        Devices::Need => vec![s.action(icon::PERSON, "m_connect", Action::Connect)],
+        Devices::Failed => vec![s.info("dev_err")],
+        Devices::Found(all) if all.is_empty() => vec![s.info("dev_none")],
+        Devices::Found(all) => all
+            .iter()
+            .map(|d| Row::Item {
+                icon: None,
+                label: d.name.clone(),
+                value: d.kind.clone(),
+                tail: Tail::Check(d.active),
+                action: Some(Action::Transfer(d.id.clone())),
+            })
+            .collect(),
+    }
+}
+
+fn account_page(s: &MenuState) -> Vec<Row> {
+    let mut out = if s.connected {
+        vec![
+            Row::Info { label: format!("✓ {}", s.t("acc_on")), value: String::new() },
+            s.action(icon::PERSON, "m_reconnect", Action::Connect),
+            s.action(icon::CLOSE, "m_disconnect", Action::Disconnect),
+        ]
+    } else {
+        vec![s.action(icon::PERSON, "m_connect", Action::Connect)]
+    };
+    // importing comes in stage 6
+    out.extend([Row::Line, only_if(false, s.action(icon::IMPORT, "m_import", Action::Back))]);
+    if s.imported {
+        out.push(only_if(false, s.action(icon::CLOSE, "m_impdel", Action::Back)));
+    }
+    out
 }
