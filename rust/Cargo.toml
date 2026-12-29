@@ -54,6 +54,8 @@ windows = { version = "0.61", features = [
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
 ] }
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default", "win-system-proxy"] }
+flate2 = "1"
 
 [dev-dependencies]
 tempfile = "3"

@@ -150,6 +150,12 @@ with open(s.STATS_IMPORT_PATH, encoding="utf-8") as f:
 put("import_expected.json", {"summary": summary, "file": written_file,
                              "loaded": s.load_imported_history()})
 
+# addresses
+import urllib.parse  # noqa: E402
+
+q = "a&b=c+d /é ışığı 東京~*-_.!'()"
+put("query.json", {"value": q, "out": urllib.parse.urlencode({"q": q, "b c": "1"})})
+
 # a token encrypted by Python's DPAPI code (fake value)
 put("dpapi_config.json", {"client_id": "x",
                           "refresh_token_enc": base64.b64encode(s._dpapi(b"secret-rt", True)).decode()})
