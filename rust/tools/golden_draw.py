@@ -135,6 +135,32 @@ def image(px):
     return out
 
 
+FILTERS = {"box": Image.Resampling.BOX, "bilinear": Image.Resampling.BILINEAR,
+           "bicubic": Image.Resampling.BICUBIC, "lanczos": Image.Resampling.LANCZOS}
+
+
+@part
+def scale(px):
+    """Resizing and blurring."""
+    rnd, out = random.Random(3), []
+    sizes = [((200, 200), (120, 120)), ((200, 200), (48, 48)), ((97, 97), (69, 69)), ((1, 1), (120, 120)),
+             ((64, 36), (48, 48)), ((160, 40), (40, 10)), ((30, 200), (30, 20)), ((200, 30), (20, 30)),
+             ((40, 400), (39, 20)), ((13, 7), (52, 28)), ((1, 24), (37, 24)), ((300, 5), (3, 1))]
+    for mode in ("L", "RGB"):
+        for (w, h), size in sizes:
+            src = noise(rnd, w, h, mode)
+            at = px.add(src)
+            for name, f in FILTERS.items():
+                out.append({"op": name, "src": at, "size": size, "out": px.add(src.resize(size, f))})
+        for w, h in ((60, 45), (1, 1), (3, 20), (9, 2), (130, 70)):
+            src = noise(rnd, w, h, mode)
+            at = px.add(src)
+            for sigma in (0.5, 1.5, 2.1, 3, 3.5, 4.5, 5.25, 6.75, 9, 13.5):
+                out.append({"op": "blur", "src": at, "sigma": sigma,
+                            "out": px.add(src.filter(ImageFilter.GaussianBlur(sigma)))})
+    return out
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     for name in sys.argv[1:] or PARTS:
