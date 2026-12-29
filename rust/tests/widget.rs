@@ -37,6 +37,20 @@ fn check(w: &mut Widget, f: &Fixture, c: &Value) -> Result<(), String> {
         save(c, "strip", &strip);
         return Err(format!("strip: {diff}"));
     }
+    let scroll = c["scroll"].as_array().map_or(&[][..], |s| s);
+    if w.marquee_offset(0.0).is_some() == scroll.is_empty() {
+        return Err("the title scrolls or not".into());
+    }
+    for m in scroll {
+        let off = w.marquee_offset(m[0].as_f64().unwrap());
+        let (img, x, y) = w.marquee(&base, off.unwrap()).unwrap();
+        if json!([off, x, y]) != json!([m[1], m[2], m[3]]) {
+            return Err(format!("title at {off:?} {x} {y} instead of {m}"));
+        }
+        if let Some(diff) = f.diff(&img, &m[4]) {
+            return Err(format!("title after {} s: {diff}", m[0]));
+        }
+    }
     Ok(())
 }
 
@@ -55,7 +69,16 @@ fn report(bad: Vec<String>, of: usize) {
 
 #[test]
 fn the_widget_matches_python() {
-    let f = common::fixture("widget");
+    all_match("widget");
+}
+
+#[test]
+fn mini_mode_matches_python() {
+    all_match("mini");
+}
+
+fn all_match(part: &str) {
+    let f = common::fixture(part);
     let one = |c: &Value| check(&mut widget(), &f, c).err().map(|e| format!("{}: {e}", c["name"]));
     // a new widget opens every font again, so spread the states over a few threads
     let bad = std::thread::scope(|s| {
@@ -71,11 +94,18 @@ fn the_widget_matches_python() {
 fn one_painter_draws_all_states_in_any_order() {
     let f = common::fixture("widget");
     let mut w = widget();
+    let mini = common::fixture("mini");
     // 77 has no factor in common with the number of states, so this visits each once
     let n = f.cases.len();
     assert!(!n.is_multiple_of(7) && !n.is_multiple_of(11));
-    let order = (0..n).map(|i| &f.cases[i * 77 % n]);
-    report(order.filter_map(|c| check(&mut w, &f, c).err().map(|e| format!("{}: {e}", c["name"]))).collect(), n);
+    let mut bad = Vec::new();
+    for i in 0..n {
+        // normal and mini in turn
+        for (f, c) in [(&f, &f.cases[i * 77 % n]), (&mini, &mini.cases[i % mini.cases.len()])] {
+            bad.extend(check(&mut w, f, c).err().map(|e| format!("{}: {e}", c["name"])));
+        }
+    }
+    report(bad, n);
 }
 
 #[test]

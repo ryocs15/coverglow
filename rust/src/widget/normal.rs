@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::draw::image::Mask;
-use crate::draw::painter::Shape;
 use crate::draw::scale::{Filter, resize};
 use crate::draw::shapes::curve_line;
 use crate::draw::text::{Anchor, fit_text, wrap_text};
@@ -11,21 +10,21 @@ use crate::lang::t_in;
 use crate::palette::{mix, readable};
 use std::f64::consts::PI;
 
-const BLACK: Color = [0; 3];
-const WHITE: Color = [255; 3];
+pub(super) const BLACK: Color = [0; 3];
+pub(super) const WHITE: Color = [255; 3];
 
-fn opaque([r, g, b]: Color) -> [u8; 4] {
+pub(super) fn opaque([r, g, b]: Color) -> [u8; 4] {
     [r, g, b, 255]
 }
 
 /// The picture being drawn and the clickable areas on it.
-struct Canvas {
-    img: Rgba,
-    hits: Vec<HitBox>,
+pub(super) struct Canvas {
+    pub img: Rgba,
+    pub hits: Vec<HitBox>,
 }
 
 impl Canvas {
-    fn hit(&mut self, hit: Hit, x0: f64, y0: f64, x1: f64, y1: f64) {
+    pub fn hit(&mut self, hit: Hit, x0: f64, y0: f64, x1: f64, y1: f64) {
         self.hits.push(HitBox { hit, x0, y0, x1, y1 });
     }
 }
@@ -34,6 +33,10 @@ impl Widget {
     /// The widget without the progress strip, in a picture of `size` (at least as large as the
     /// card), and what can be clicked.
     pub fn base(&mut self, view: &View, size: (usize, usize)) -> (Rgba, Vec<HitBox>) {
+        if self.mini {
+            return self.mini_base(view, size);
+        }
+        self.marquee = None;
         let mut c = Canvas { img: Rgba::new(size.0, size.1, [0; 4]), hits: Vec::new() };
         let (w, h, r) = (self.x(W), self.x(MAIN_H), self.x(CARD_R));
         self.card(&mut c.img, Shape::rect(0.0, 0.0, w, h, r));
@@ -49,15 +52,15 @@ impl Widget {
     }
 
     /// A shape given in logical pixels.
-    fn rect(&self, x0: f64, y0: f64, x1: f64, y1: f64, r: f64) -> Shape {
+    pub(super) fn rect(&self, x0: f64, y0: f64, x1: f64, y1: f64, r: f64) -> Shape {
         Shape::rect(self.x(x0), self.x(y0), self.x(x1), self.x(y1), self.x(r))
     }
 
-    fn circle(&self, cx: f64, cy: f64, r: f64) -> Shape {
+    pub(super) fn circle(&self, cx: f64, cy: f64, r: f64) -> Shape {
         Shape::circle(self.x(cx - r), self.x(cy - r), self.x(cx + r), self.x(cy + r))
     }
 
-    fn icon(&mut self, img: &mut Rgba, cx: f64, cy: f64, icon: char, px: u32, color: Color) {
+    pub(super) fn icon(&mut self, img: &mut Rgba, cx: f64, cy: f64, icon: char, px: u32, color: Color) {
         let (x, y) = (self.x(cx), self.x(cy));
         let font = self.icons.entry(px).or_insert_with(|| IconFont::new(&self.dirs, px as f64, self.look.scale));
         font.draw(img, x, y, icon, color);
@@ -66,7 +69,7 @@ impl Widget {
     // ---- card
 
     /// Card background in the chosen style.
-    fn card(&mut self, img: &mut Rgba, s: Shape) {
+    pub(super) fn card(&mut self, img: &mut Rgba, s: Shape) {
         self.painter.style.see = self.look.background != Background::Solid;
         if self.look.ui == Ui::Neu {
             return self.neu_card(img, s);
@@ -181,14 +184,17 @@ impl Widget {
         self.icon(img, cx, cy - 16.0, if percent == 0 { icon::MUTE } else { icon::VOLUME }, 24, WHITE);
         let (tx, ty) = (self.x(cx), self.x(cy + 14.0));
         self.fonts.title.draw(img, tx, ty, &format!("%{percent}"), opaque(WHITE), Anchor::MM);
-        let bar = y + size - 14.0;
+        self.volume_bar(img, percent, x + margin, size - 2.0 * margin, y + size - 14.0);
+    }
+
+    pub(super) fn volume_bar(&mut self, img: &mut Rgba, percent: u8, x: f64, width: f64, y: f64) {
         let mut line = |to: f64, alpha| {
-            let s = self.rect(x + margin, bar, to, bar + 4.0, 2.0);
+            let s = self.rect(x, y, to, y + 4.0, 2.0);
             self.painter.rr(img, s, WHITE, alpha);
         };
-        line(x + size - margin, 70);
+        line(x + width, 70);
         if percent > 0 {
-            line(x + margin + (size - 2.0 * margin) * percent as f64 / 100.0, 255);
+            line(x + width * percent as f64 / 100.0, 255);
         }
     }
 
@@ -376,17 +382,26 @@ impl Widget {
 
     /// Where the strip belongs in the picture (physical pixels from the top).
     pub fn strip_y(&self) -> i32 {
-        py_round(self.x(STRIP_Y0)) as i32
+        py_round(self.x(self.strip_rows().0)) as i32
+    }
+
+    fn strip_rows(&self) -> (f64, f64) {
+        if self.mini { self.mini_strip_rows() } else { (STRIP_Y0, STRIP_Y1) }
     }
 
     /// The part of the base with the progress bar and the times, as wide as the card.
     pub fn strip(&mut self, base: &Rgba, s: &Strip) -> Rgba {
         let top = self.strip_y();
-        let bottom = py_round(self.x(STRIP_Y1)) as i32;
+        let bottom = py_round(self.x(self.strip_rows().1)) as i32;
         let mut img = base.crop(0, top, py_round(self.x(W)) as i32, bottom);
+        let frac = s.frac.clamp(0.0, 1.0);
+        if self.mini {
+            self.mini_line(&mut img, top, frac);
+            return img;
+        }
         let cy = self.x(BAR_CY) - top as f64;
         let (x0, x1) = (self.x(BAR_X0), self.x(BAR_X1));
-        let at = x0 + (x1 - x0) * s.frac.clamp(0.0, 1.0);
+        let at = x0 + (x1 - x0) * frac;
         let (wide, high) = if s.active { (6.0, 26.0) } else { (4.0, 20.0) };
         let gap = self.x(5.0 + wide / 2.0);
         let primary = self.pal["primary"];

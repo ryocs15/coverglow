@@ -403,7 +403,7 @@ class WidgetApp:
         s.LANG = look["lang"]
         a.cfg.update(theme="light" if look["light"] else "dark", accent=look["accent"], bg=look["bg"], ui=look["ui"],
                      show_queue=False, scale=1.0)
-        a.dpi, a.light, a.mini = sc, look["light"], False
+        a.dpi, a.light, a.mini, a.marq = sc, look["light"], look.get("mini", False), None
         a.WMAX, a.HMAX = canvas(sc)
         a._glass_bg = lambda: behind
         a._apply_scale()
@@ -664,6 +664,51 @@ def defaults(px):
             key = ast.literal_eval(n.args[0])
             if key != "lang":
                 out[key] = ast.literal_eval(n.args[1])
+    return out
+
+
+@part
+def mini(px):
+    """Mini mode: the pill, its progress line and the scrolling title."""
+    rnd, app, out, clock = random.Random(13), WidgetApp(), [], s.time.monotonic
+    cover = abstract_cover(rnd, 200, 4)
+    cover_at = px.add(cover)
+    views = {"playing": {}, "paused": {"playing": False, "play_r": 16.0}, "no track": {"track": "none", "playing": False},
+             "offline": {"track": "offline", "playing": False}, "offline long": {"track": "offline", "playing": False, "song": "long"},
+             "no cover": {"cover": False}, "no cover hover": {"cover": False, "hover": "art"}, "sleep": {"sleep": 25},
+             "sleep title only": {"sleep": 5, "song": "title only"}, "morphing": {"play_r": 21.3, "pressed": "play"}}
+    views |= {f"song {n}": {"song": n} for n in SONGS}
+    views |= {f"hover {h}": {"hover": h} for h in ("art", "prev", "play", "next", "open")}
+    views |= {f"volume {v}": {"volume": v, "hover": "art"} for v in (0, 45, 100)}
+    fracs = (0.0, 0.004, 0.4, 1.0)
+    states = [(f"{ui}: {n}", {"ui": ui}, v) for ui in ("material", "shadcn", "neu") for n, v in views.items()]
+    states += [(f"{ui}: light={light} {bg} x{sc}", {"ui": ui, "light": light, "bg": bg, "scale": sc}, {"song": song})
+               for ui in ("material", "shadcn", "neu") for light in (False, True) for bg in ("solid", "glass", "clear")
+               for sc, song in ((1, "plain"), (1.5, "long"))]
+    states += [("Turkish", {"lang": "tr"}, {"track": "offline", "playing": False}), ("small", {"scale": 0.6}, {"song": "long"})]
+    for i, (name, look, view) in enumerate(states):
+        look, view = LOOK | look | {"mini": True}, VIEW | view
+        sc = look["scale"]
+        size = round((s.W + 8) * sc), round((s.MINI_H + 8) * sc)
+        behind = wallpaper(rnd, *size)
+        strip = STRIP | {"frac": fracs[i % 4]}
+        s.time.monotonic = lambda: 100.0
+        app.set(look, view, strip, cover, behind)
+        a = app.a
+        a.WMAX, a.HMAX = size
+        base, hits = a._render_mini()
+        a.base = base
+        scroll = []
+        if a.marq:
+            for t in (0.0, 1.9, 2.4, 5.0, 9.7, 31.3):
+                s.time.monotonic = lambda: 100.0 + t
+                off = a._marq_offset()
+                scroll.append([t, off, a.marq["x"], a.marq["y0"], px.add(a._render_marquee(off))])
+        out.append({"name": name, "look": look, "view": view, "strip": strip, "song": SONGS[view["song"]], "cover": cover_at,
+                    "behind": px.add(behind), "size": size, "hits": hits, "strip_y": a.sy0, "seed": a.seed, "scroll": scroll,
+                    "out": px.add(base), "out_strip": px.add(app.strip(base))})
+    s.time.monotonic = clock
+    app.a.root.destroy()
     return out
 
 

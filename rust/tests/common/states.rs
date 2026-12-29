@@ -47,6 +47,7 @@ pub fn widget() -> Widget {
 
 /// Look, cover and wallpaper of a state.
 pub fn prepare(w: &mut Widget, f: &Fixture, c: &Value) {
+    w.set_mini(c["look"]["mini"] == true);
     w.set_look(look(&c["look"]));
     w.set_cover((c["view"]["cover"] == true).then(|| f.image(&c["cover"])));
     w.set_glass(Some(f.image(&c["behind"])));

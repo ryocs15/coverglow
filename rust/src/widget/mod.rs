@@ -1,10 +1,13 @@
 //! The widget's picture. Everything is laid out in logical pixels (380 wide) and drawn at `scale`
 //! physical pixels each.
 
+mod mini;
 mod normal;
 
+pub use mini::MINI_H;
+
 use crate::draw::image::{Rgb, Rgba};
-use crate::draw::painter::{Painter, Style, Ui};
+use crate::draw::painter::{Painter, Shape, Style, Ui};
 use crate::draw::quantize::seed_from_image;
 use crate::draw::text::{FontDirs, IconFont, TextFont, Weight};
 use crate::lang::Lang;
@@ -177,6 +180,8 @@ struct Fonts {
     artist: TextFont,
     album: TextFont,
     time: TextFont,
+    mini_title: TextFont,
+    button: TextFont,
 }
 
 impl Fonts {
@@ -188,18 +193,21 @@ impl Fonts {
             artist: font(Weight::Regular, 14.0),
             album: font(Weight::Regular, 12.0),
             time: font(Weight::Regular, 12.0),
+            mini_title: font(Weight::Semibold, 15.0),
+            button: font(Weight::Semibold, 13.0),
         }
     }
 }
 
 pub struct Widget {
     look: Look,
+    mini: bool,
     dirs: FontDirs,
     painter: Painter,
     pal: Palette,
     seed: Seed,
     cover: Option<Rgb>,
-    /// The cover as shown: 120 logical pixels, round corners.
+    /// The cover as shown: 120 logical pixels (mini mode: 56), round corners.
     art: Option<Rgba>,
     /// Blurred wallpaper behind the widget.
     glass: Option<Rgb>,
@@ -207,12 +215,15 @@ pub struct Widget {
     icons: HashMap<u32, IconFont>,
     /// Drawn waves by height (in quarters) and colour.
     waves: HashMap<(i32, Color), Rgba>,
+    /// Mini mode's title, if it is too long.
+    marquee: Option<mini::Marquee>,
 }
 
 impl Widget {
     pub fn new(look: Look, dirs: FontDirs) -> Widget {
         let mut w = Widget {
             look,
+            mini: false,
             painter: Painter::new(Style::new(look.ui, look.scale)),
             pal: Palette::new(),
             seed: DEFAULT_SEED,
@@ -222,6 +233,7 @@ impl Widget {
             fonts: Fonts::new(&dirs, &look),
             icons: HashMap::new(),
             waves: HashMap::new(),
+            marquee: None,
             dirs,
         };
         w.recolor();
@@ -241,6 +253,19 @@ impl Widget {
         self.look = look;
         self.recolor();
         self.fit_cover();
+    }
+
+    pub fn set_mini(&mut self, mini: bool) {
+        if mini != self.mini {
+            self.mini = mini;
+            self.marquee = None;
+            self.fit_cover();
+        }
+    }
+
+    /// Height of the card in logical pixels.
+    pub fn height(&self) -> f64 {
+        if self.mini { MINI_H } else { MAIN_H }
     }
 
     pub fn set_cover(&mut self, cover: Option<Rgb>) {
@@ -279,7 +304,8 @@ impl Widget {
 
     fn fit_cover(&mut self) {
         let s = self.look.scale;
-        let art = |c| self.painter.rounded_image(c, py_round(120.0 * s) as usize, 20.0 * s);
+        let (size, r) = if self.mini { (56.0, 16.0) } else { (120.0, 20.0) };
+        let art = |c| self.painter.rounded_image(c, py_round(size * s) as usize, r * s);
         self.art = self.cover.as_ref().map(art);
     }
 
