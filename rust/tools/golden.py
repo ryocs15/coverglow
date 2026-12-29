@@ -1,6 +1,6 @@
 """Run the frozen Python app (1.4.1) on fixed inputs and write the expected outputs for the Rust tests.
 
-Same isolation as tools/screenshots.py: coverglow.py is copied to a temp folder and imported from
+coverglow.py is taken from git into a temp folder and imported from
 there, so the real config, token, stats and history are never loaded. Run from the repo root:
     python rust/tools/golden.py
 Writes rust/lang/{tr,en}.json and rust/tests/golden/*. dpapi_config.json only decrypts for this
@@ -10,16 +10,16 @@ import base64
 import json
 import os
 import random
-import shutil
 import sys
 import tempfile
+
+import python_app
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 RUST = os.path.join(ROOT, "rust")
 OUT = os.path.join(RUST, "tests", "golden")
 TMP = tempfile.mkdtemp()
-shutil.copy(os.path.join(ROOT, "coverglow.py"), TMP)
-shutil.copytree(os.path.join(ROOT, "fonts"), os.path.join(TMP, "fonts"))
+python_app.copy_to(TMP)
 with open(os.path.join(TMP, "config.json"), "w", encoding="utf-8") as f:
     json.dump({"lang": "en", "startup": False, "memory": False, "toast": False}, f)
 sys.path.insert(0, TMP)

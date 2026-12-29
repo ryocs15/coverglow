@@ -11,13 +11,22 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/ryocs15/coverglow/releases/latest"><img src="https://img.shields.io/github/v/release/ryocs15/coverglow?style=flat-square&color=6c8cff" alt="Latest release"></a>
+  <a href="https://github.com/ryocs15/coverglow/releases"><img src="https://img.shields.io/github/downloads/ryocs15/coverglow/total?style=flat-square&color=6c8cff" alt="Downloads"></a>
+  <a href="https://github.com/ryocs15/coverglow/actions/workflows/check.yml"><img src="https://img.shields.io/github/actions/workflow/status/ryocs15/coverglow/check.yml?branch=main&style=flat-square&label=checks" alt="Checks"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078d4?style=flat-square" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/built%20with-Rust-b7410e?style=flat-square" alt="Built with Rust">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/ryocs15/coverglow?style=flat-square" alt="MIT license"></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/ryocs15/coverglow/releases/latest"><b>⬇ Download CoverglowSetup.exe</b></a>
   &nbsp;·&nbsp; Windows 10 / 11
 </p>
 
 ![Coverglow widgets showing the queue, lyrics and stats tabs](docs/hero.png)
 
-<sub>Screenshots use made-up tracks and generated covers (`tools/screenshots.py`).</sub>
+<sub>Screenshots use made-up tracks and generated covers.</sub>
 
 ## Features
 
@@ -81,31 +90,24 @@ To quit, right-click the widget and pick **Close** from the menu.
 
   Playback control through the Web API needs Spotify Premium.
 
-## Run from source
+## Build from source
 
-```bash
-pip install -r requirements.txt
+You need [Rust](https://rustup.rs) and the Visual Studio Build Tools with the Windows SDK.
+
+```powershell
+cd rust
+cargo run --release
 ```
 
-```bash
-python coverglow.py
+A build like this is a separate test copy: it keeps its files in `%APPDATA%\Coverglow-dev` (on its first start it copies your settings and stats there, without the Spotify login), never starts with Windows and never updates itself, so it can run next to the installed app.
+
+The real exe and the installer come from one script, which also needs [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File rust\tools\release.ps1
 ```
 
-To start it without a console window, use `pythonw coverglow.py`.
-
-## Build the exe
-
-```bash
-pip install pyinstaller
-```
-
-```bash
-python -m PyInstaller --noconfirm Coverglow.spec
-```
-
-The output is `dist\Coverglow.exe`. The exe keeps its settings, stats and log in `%APPDATA%\Coverglow` and adds itself to Windows startup; you can turn this off in the menu. Run from source, it keeps them next to `coverglow.py`.
-
-To build the installer, install [Inno Setup 6](https://jrsoftware.org/isinfo.php) and run `ISCC Coverglow.iss`. The output is `dist\CoverglowSetup.exe`.
+It runs the tests and writes `dist\Coverglow.exe` and `dist\CoverglowSetup.exe`.
 
 ## Linking your Spotify account (optional)
 
@@ -120,7 +122,7 @@ The refresh token is saved in `config.json`, which is git-ignored. Keep that fil
 ## Usage
 
 - **Right click:** open the settings menu.
-- **Click the cover:** open Spotify.
+- **Click the cover:** song details (with Spotify closed: open Spotify).
 - **Click the artist or album:** open its page in Spotify.
 - **Ctrl + mouse wheel:** resize the widget.
 - **Drag:** move the widget.
@@ -137,22 +139,24 @@ The refresh token is saved in `config.json`, which is git-ignored. Keep that fil
 
 ## How it works
 
-- Everything is in one file, `coverglow.py`.
-- The widget is drawn with Pillow and pushed to a per-pixel-alpha layered window (`UpdateLayeredWindowIndirect`). Tkinter is only used for events and dialogs.
-- Track info comes from the Windows Global System Media Transport Controls (GSMTC) through `winrt`.
+- Everything is in one small exe, written in Rust (`rust/`).
+- The widget is drawn in memory and pushed to a per-pixel-alpha layered window (`UpdateLayeredWindowIndirect`).
+- Track info comes from the Windows Global System Media Transport Controls (GSMTC).
 - The queue, likes and search use the Spotify Web API.
-- Per-app volume and peak meters use `pycaw`.
+- Per-app volume and peak meters use Windows' Core Audio.
 
-`CLAUDE.md` has a longer architecture note. Run the tests with:
+`CLAUDE.md` has a longer architecture note. Coverglow 1.x was written in Python; it is in the branch [`python-1.4`](https://github.com/ryocs15/coverglow/tree/python-1.4), and many tests still compare the two pixel by pixel. For those, draw the pictures once with `python rust/tools/golden_draw.py` (needs the Python packages of that branch's `requirements.txt`), then:
 
-```bash
-python test_core.py
+```powershell
+cd rust
+cargo test
 ```
 
 ## Credits
 
 - [Geist](https://github.com/vercel/geist-font) font by Vercel (SIL Open Font License, see `fonts/Geist-OFL.txt`).
 - [Poppins](https://github.com/itfoundry/Poppins) font by the Poppins Project Authors (SIL Open Font License, see `fonts/Poppins-OFL.txt`).
+- Text is drawn with [FreeType](https://freetype.org) (FreeType License), and the drawing code follows [Pillow](https://python-pillow.github.io) (MIT-CMU). See `rust/THIRD-PARTY.md`.
 - Lyrics by [LRCLIB](https://lrclib.net).
 - shadcn/ui colors from [shadcn-ui/ui](https://github.com/shadcn-ui/ui).
 

@@ -14,11 +14,12 @@ import sys
 import tempfile
 import time
 
+import python_app
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 OUT = os.path.join(ROOT, "rust", "tests", "golden", "draw")
 TMP = tempfile.mkdtemp()
-shutil.copy(os.path.join(ROOT, "coverglow.py"), TMP)
-shutil.copytree(os.path.join(ROOT, "fonts"), os.path.join(TMP, "fonts"))
+python_app.copy_to(TMP)
 with open(os.path.join(TMP, "config.json"), "w", encoding="utf-8") as f:
     json.dump({"lang": "en", "startup": False, "memory": False, "toast": False}, f)
 sys.path.insert(0, TMP)
