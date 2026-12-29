@@ -84,13 +84,12 @@ The user chose approach 1.
   `update`, `win` (window helpers: pinning, monitors, fullscreen detection).
 - **Win32 / WinRT:** Microsoft's `windows` crate for everything the Python code reaches through
   ctypes, winrt and pycaw (my call).
-- **Drawing:** `tiny-skia` for anti-aliased shapes and masks, `image` for decoding covers and
-  resizing (my call). Pillow's filters the look depends on (GaussianBlur, resample filters,
-  `rounded_image`, neu shadows) are ported to give the same pixels within the parity tolerance.
-- **Text:** DirectWrite, rendered to a grayscale-antialiased bitmap, with the app's own fallback order
-  (today's `_fallback_order` / `font_coverage`: Japanese, Korean, emoji) built as a custom font
-  fallback; Geist and Poppins loaded from `fonts/` as private fonts (my call). Pillow uses FreeType, so
-  glyph edges will differ slightly; the parity check allows for that (see below).
+- **Drawing:** Pillow's own integer code (compositing, resize, blur, shapes) ported function by
+  function, so the pixels are equal, not close (my call, changed 2026-12-29 from `tiny-skia` + `image`).
+  Covers are still decoded by a crate.
+- **Text:** FreeType 2.14.3, the version inside Pillow 13.0.0, built from source, with the app's own
+  fallback order (`_fallback_order` / `font_coverage`); Geist and Poppins from `fonts/` (my call, changed
+  2026-12-29 from DirectWrite: a test gave Pillow's exact pixels with FreeType).
 - **Dialogs:** normal top-level windows like today (dark/light title bar via `style_titlebar`,
   topmost, Esc closes, one instance per kind), painted with the same drawing code. Text entry uses a
   native Win32 EDIT control styled with the palette colours, as Tk's `Entry` is a native-looking
@@ -115,8 +114,8 @@ The user chose approach 1.
   expected values, written before the code it tests.
 - **Look:** a parity tool renders a fixed list of states (made-up tracks and covers, as
   `tools/screenshots.py` does, never the user's real config) in Python and in Rust to PNG and diffs
-  them. A state passes when at most 0.5% of pixels differ by more than 8 levels in any channel (my
-  call; tune once, then fix). The list covers: each design language × light/dark × solid/glass/
+  them. A state passes only when every byte is equal (changed 2026-12-29 from a 0.5% tolerance). Where a
+  crate decodes a picture (covers, wallpaper) both apps are fed the same raw pixels. The list covers: each design language × light/dark × solid/glass/
   translucent, normal and mini, every tab, toast, menu pages, each dialog, recap and share card, both
   languages, scale 100% and 150%, plus CJK and emoji titles.
 - **Data:** load the user's real files read-only from a copy (never the originals) and check that
