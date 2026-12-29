@@ -23,6 +23,8 @@ pub enum Command {
     Play,
     Pause,
     Next,
+    /// Next, so many times.
+    Skip(usize),
     Prev,
     /// Seconds.
     Seek(f64),
@@ -85,10 +87,20 @@ fn work(mut source: Box<dyn Source>, poller: &Mutex<Poller>, inbox: &Receiver<Co
             Err(RecvTimeoutError::Disconnected) => return,
         };
         loop {
-            fast_until = monotonic() + 2.8;
-            if let Err(e) = source.run(command) {
-                log(&format!("command error: {command:?} {e}"));
+            let (one, times) = match command {
+                Command::Skip(n) => (Command::Next, n),
+                c => (c, 1),
+            };
+            for i in 0..times {
+                if i > 0 {
+                    std::thread::sleep(Duration::from_millis(250)); // Spotify loses faster ones
+                }
+                if let Err(e) = source.run(one) {
+                    log(&format!("command error: {command:?} {e}"));
+                    break;
+                }
             }
+            fast_until = monotonic() + 2.8;
             match inbox.try_recv() {
                 Ok(c) => command = c,
                 Err(_) => break,
@@ -171,7 +183,7 @@ impl Gsmtc {
             Command::Toggle => s.TryTogglePlayPauseAsync(),
             Command::Play => s.TryPlayAsync(),
             Command::Pause => s.TryPauseAsync(),
-            Command::Next => s.TrySkipNextAsync(),
+            Command::Next | Command::Skip(_) => s.TrySkipNextAsync(),
             Command::Prev => s.TrySkipPreviousAsync(),
             Command::Seek(to) => s.TryChangePlaybackPositionAsync((to * 10_000_000.0) as i64),
             Command::Shuffle(on) => s.TryChangeShuffleActiveAsync(on),

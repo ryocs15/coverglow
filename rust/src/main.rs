@@ -5,10 +5,12 @@ use coverglow::config::Config;
 use coverglow::lang::{Lang, default_lang};
 use coverglow::log::{self, monotonic};
 use coverglow::media::{Gsmtc, Media};
+use coverglow::net::Net;
 use coverglow::paths::{AppPaths, MUTEX_NAME};
 use coverglow::update::APP_VERSION;
 use coverglow::win::desktop::prepare_dpi;
 use coverglow::win::host::{Host, run};
+use std::sync::Arc;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
 use windows::Win32::Media::timeBeginPeriod;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -41,7 +43,7 @@ fn main() {
         let real = std::path::Path::new(&data).join("Coverglow");
         coverglow::seed_dev::seed(&AppPaths::in_dir(&real), &paths);
     }
-    let cfg = Config::load(&paths.config);
+    let cfg = Arc::new(Config::load(&paths.config));
 
     let dpi = prepare_dpi();
     // SAFETY: plain call. Windows' timer ticks every 15.6 ms by default: 1 ms, so animations don't
@@ -53,7 +55,7 @@ fn main() {
         Err(e) => return log::log(&format!("could not open the window: {e:?}")),
     };
     let config_path = paths.config.clone();
-    let mut app = App::new(paths, cfg, host, dpi, monotonic());
+    let mut app = App::new(paths, cfg, host, Arc::new(Net::new()), dpi, monotonic());
     refresh_startup(app.config(), &config_path);
     run(&mut app);
 }

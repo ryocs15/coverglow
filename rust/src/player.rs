@@ -127,11 +127,45 @@ pub struct Player {
     pub last: Option<LastTrack>,
     seek: Option<(f64, f64)>,
     play: Option<(bool, f64)>,
+    picked: Option<Picked>,
+}
+
+/// A song picked from the queue that Spotify still has to skip to.
+struct Picked {
+    title: String,
+    artist: String,
+    until: f64,
 }
 
 impl Player {
     pub fn new(st: TrackState, last: Option<LastTrack>) -> Player {
         Player { st, last, ..Player::default() }
+    }
+
+    /// Show this song until Spotify plays it, `skips` songs from now.
+    pub fn pick(&mut self, title: &str, artist: &str, skips: usize, now: f64) {
+        let until = now + 3.0 + 0.4 * skips as f64;
+        self.picked = Some(Picked { title: title.into(), artist: artist.into(), until });
+    }
+
+    /// On the way to a picked song.
+    pub fn skipping(&self) -> bool {
+        self.picked.is_some()
+    }
+
+    /// Spotify's state as the app should take it: on the way to a picked song the covers of those
+    /// in between don't count, and if it never gets there, the real one comes back.
+    pub fn check(&mut self, mut st: TrackState, now: f64) -> TrackState {
+        let Some(picked) = &self.picked else { return st };
+        if st.ok && st.title == picked.title {
+            self.picked = None;
+        } else if !st.ok || now > picked.until {
+            self.picked = None;
+            st.art_changed = st.ok;
+        } else {
+            st.art_changed = false;
+        }
+        st
     }
 
     pub fn playing(&mut self, now: f64) -> bool {
@@ -167,6 +201,9 @@ impl Player {
     /// The song to show: the playing one or, with Spotify closed, the last one.
     pub fn track(&self) -> Track<'_> {
         let st = &self.st;
+        if let Some(p) = self.picked.as_ref().filter(|_| st.ok) {
+            return Track::Live(Song { title: &p.title, artist: &p.artist, album: "" });
+        }
         match &self.last {
             _ if st.ok => Track::Live(Song { title: &st.title, artist: &st.artist, album: &st.album }),
             Some(l) => Track::Offline(Song { title: &l.title, artist: &l.artist, album: &l.album }),

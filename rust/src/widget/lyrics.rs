@@ -5,15 +5,17 @@ use super::normal::Canvas;
 use super::*;
 use crate::draw::text::{Anchor, fit_text};
 use crate::lang::t_in;
+use crate::lyrics::Line;
+use std::sync::Arc;
 
-const LINE: f64 = 27.0;
+const LINE_H: f64 = 27.0;
 const NOW: Pick = |f| &mut f.mini_title;
 
-pub struct LyricsView<'a> {
+pub struct LyricsView {
     /// Shown instead of the lines.
     pub message: Option<String>,
     /// When a line begins (s) and its text.
-    pub lines: &'a [crate::lyrics::Line],
+    pub lines: Arc<Vec<Line>>,
     /// The lines have times.
     pub synced: bool,
     /// The line being sung.
@@ -33,13 +35,13 @@ impl Widget {
             return self.text(&mut c.img, BODY, at, &text, self.pal["on_surface_variant"], Anchor::MM);
         }
         let timing = if l.synced { 22.0 } else { 0.0 }; // the row with the buttons
-        let shown = (((height - 8.0 - timing) / LINE) as usize).max(3);
+        let shown = (((height - 8.0 - timing) / LINE_H) as usize).max(3);
         let first = l.current.map_or(0, |i| i.saturating_sub(1).min(l.lines.len().saturating_sub(shown)));
         for (row, (i, (time, text))) in l.lines.iter().enumerate().skip(first).take(shown).enumerate() {
-            let y = top + 4.0 + row as f64 * LINE + LINE / 2.0;
+            let y = top + 4.0 + row as f64 * LINE_H + LINE_H / 2.0;
             let hit = Hit::Line(i);
             if time.is_some() && hover == Some(hit) {
-                let frame = self.rect(10.0, y - LINE / 2.0 + 1.0, W - 10.0, y + LINE / 2.0 - 1.0, 10.0);
+                let frame = self.rect(10.0, y - LINE_H / 2.0 + 1.0, W - 10.0, y + LINE_H / 2.0 - 1.0, 10.0);
                 self.painter.rr(&mut c.img, frame, self.pal["on_surface"], 18);
             }
             let (font, color) = match l.current {
@@ -53,7 +55,7 @@ impl Widget {
             let text = fit_text(text, font(&mut self.fonts), width);
             self.text(&mut c.img, font, (22.0, y), &text, self.pal[color], Anchor::LM);
             if time.is_some() {
-                c.hit(hit, 10.0, y - LINE / 2.0, W - 10.0, y + LINE / 2.0);
+                c.hit(hit, 10.0, y - LINE_H / 2.0, W - 10.0, y + LINE_H / 2.0);
             }
         }
         if !l.synced {

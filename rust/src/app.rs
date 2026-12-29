@@ -1,6 +1,7 @@
 //! The widget's life: what happens each tick and on each mouse event, and when to draw.
 
 mod dialog;
+mod list;
 mod menu;
 mod toast;
 
@@ -11,6 +12,7 @@ use crate::draw::text::FontDirs;
 use crate::draw::transition::Transition;
 use crate::lang::{Lang, default_lang, set_lang, t_in};
 use crate::media::Command;
+use crate::net::Http;
 use crate::motion::{ColorFade, Level, Wave, next_alpha, play_radius, target_alpha};
 use crate::num::{py_round, py_round_to};
 use crate::dialog::alarm::AlarmDialog;
@@ -26,10 +28,10 @@ use crate::widget::{
     BAR_X0, BAR_X1, Background, CARD_R, Hit, HitBox, LAM, Look, MINI_H, Message, Song, Strip, TOTAL_H, Track, View, W, Widget,
 };
 use crate::win::desktop::{Monitor, Rect, keep_visible, monitor_at};
-use crate::win::spotify::search_links;
 use crate::win::window::Event;
 use serde_json::{Value, json};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
 
 const SCALE_MIN: f64 = 0.6;
 const SCALE_MAX: f64 = 1.2;
@@ -154,16 +156,22 @@ struct Drawn {
     version: u32,
     /// Where the window was, if its background depends on it.
     glass_at: Option<(i32, i32)>,
+    /// Version of the account's data.
+    web: u64,
+    list: Option<list::ListKey>,
 }
 
 pub struct App<D> {
     paths: AppPaths,
-    cfg: Config,
+    cfg: Arc<Config>,
     d: D,
     dpi: f64,
     widget: Widget,
     player: Player,
     stats: LiveStats,
+    lists: list::Lists,
+    /// Of everything shown, in logical pixels.
+    height: f64,
 
     level: Level,
     wave: Wave,
@@ -287,7 +295,7 @@ fn is_light(cfg: &Config, d: &impl Desktop) -> bool {
 
 impl<D: Desktop> App<D> {
     /// `now`: the clock of log::monotonic, as in every call below.
-    pub fn new(paths: AppPaths, cfg: Config, d: D, dpi: f64, now: f64) -> App<D> {
+    pub fn new(paths: AppPaths, cfg: Arc<Config>, d: D, http: Arc<dyn Http>, dpi: f64, now: f64) -> App<D> {
         set_defaults(&cfg);
         let light = is_light(&cfg, &d);
         let look = make_look(&cfg, dpi, light);
@@ -299,6 +307,8 @@ impl<D: Desktop> App<D> {
         widget.set_cover(cover.and_then(|c| decode(&c)));
         let mut app = App {
             stats: LiveStats::load(&paths.stats),
+            lists: list::Lists::new(&paths, &cfg, http),
+            height: widget.height(None),
             sound: Sound::new(&cfg),
             toast: toast::Toast::default(),
             warn_due: is_unread(&paths.config).then_some(now + 2.0),
@@ -376,6 +386,14 @@ impl<D: Desktop> App<D> {
         &self.toast.last_message
     }
 
+    /// Title and artist on the screen (tests).
+    pub fn shown(&self) -> (String, String) {
+        match self.player.track() {
+            Track::Live(s) | Track::Offline(s) => (s.title.into(), s.artist.into()),
+            Track::None => Default::default(),
+        }
+    }
+
     fn look(&self) -> Look {
         make_look(&self.cfg, self.dpi, self.light)
     }
@@ -386,7 +404,7 @@ impl<D: Desktop> App<D> {
 
     /// Width and height of the card on the screen.
     fn card(&self) -> (i32, i32) {
-        (py_round(W * self.scale()) as i32, py_round(self.widget.height(None) * self.scale()) as i32)
+        (py_round(W * self.scale()) as i32, py_round(self.height * self.scale()) as i32)
     }
 
     /// Put the window at its saved place, or at first to the top right; where it can be reached.
@@ -411,7 +429,7 @@ impl<D: Desktop> App<D> {
     /// When wake() wants to be called next.
     pub fn due(&self) -> f64 {
         let menu = self.menu.as_ref().map(menu::Menu::due);
-        let others = [self.leave_due, self.alpha_due, menu, self.toast.due, self.warn_due].into_iter().flatten();
+        let others = [self.leave_due, self.alpha_due, self.lists.refresh_due, menu, self.toast.due, self.warn_due].into_iter().flatten();
         others.fold(self.tick_due.min(self.bottom_due), f64::min)
     }
 
@@ -433,6 +451,7 @@ impl<D: Desktop> App<D> {
                 }
             }
             app.wake_menu(now);
+            app.wake_lists(now);
             app.wake_toast(now);
             if app.warn_due.take_if(|t| *t <= now).is_some() {
                 let (text, sub) = (app.t("cfg_unread"), Some(app.t("cfg_unread2")));
@@ -460,7 +479,7 @@ impl<D: Desktop> App<D> {
     pub fn tick(&mut self, now: f64) -> f64 {
         let dt = (now - self.last_tick).clamp(0.0, 0.2);
         self.last_tick = now;
-        let st = self.d.song();
+        let st = self.player.check(self.d.song(), now);
         if st.art_changed {
             self.change_view(now, 0.35, |app| {
                 let cover = st.art.as_ref().and_then(|c| decode(c));
@@ -474,6 +493,7 @@ impl<D: Desktop> App<D> {
         let st = &self.player.st;
         let heard = (playing && st.ok).then_some(TrackRef { title: &st.title, artist: &st.artist });
         self.stats.tick(now, heard, Some(pos));
+        self.feed_lists(now, playing);
         self.remember_song(now, pos, end);
         self.toast_song(now);
         self.follow_volume(now, playing);
@@ -522,7 +542,7 @@ impl<D: Desktop> App<D> {
         let st = &self.player.st;
         let other = self.player.last.as_ref().is_none_or(|l| l.title != st.title);
         let due = st.art_changed || other || now - self.last_saved > 10.0;
-        if !st.ok || st.title.is_empty() || !due {
+        if !st.ok || st.title.is_empty() || !due || self.player.skipping() {
             return;
         }
         let last = LastTrack {
@@ -755,6 +775,7 @@ impl<D: Desktop> App<D> {
         self.volume_shown = self.volume_shown.filter(|(_, until)| now < *until);
         let playing = self.player.playing(now);
         let look = self.look();
+        let list = self.list_key(now);
         let glass_at = (look.background == Background::Glass).then(|| self.d.position());
         let st = &self.player.st;
         let last = self.player.last.as_ref().filter(|_| !st.ok);
@@ -782,9 +803,13 @@ impl<D: Desktop> App<D> {
             play_r: py_round(self.play_r * 10.0) as i32,
             version: self.version,
             glass_at,
+            web: self.lists.web.version(),
+            list,
         };
         let whole = self.drawn.as_ref() != Some(&drawn);
         if whole {
+            let list = self.list_view(now);
+            self.height = self.widget.height(list.as_ref());
             let size = (window_size(self.dpi).0, self.rows());
             if let Some((x, y)) = glass_at {
                 let area = Rect { left: x, top: y, right: x + size.0 as i32, bottom: y + size.1 as i32 };
@@ -792,8 +817,8 @@ impl<D: Desktop> App<D> {
                 self.widget.set_glass(behind);
             }
             let view = View {
-                list: None,
-                track,
+                list: list.as_ref(),
+                track: self.player.track(),
                 playing,
                 shuffle,
                 repeat,
@@ -922,6 +947,13 @@ impl<D: Desktop> App<D> {
         self.hits.iter().find(on).map(|b| b.hit)
     }
 
+    /// The middle of a clickable area, in pixels of the window (tests).
+    pub fn place_of(&self, hit: Hit) -> Option<(i32, i32)> {
+        let b = self.hits.iter().find(|b| b.hit == hit)?;
+        let middle = |from: f64, to: f64| ((from + to) / 2.0 * self.scale()) as i32;
+        Some((middle(b.x0, b.x1), middle(b.y0, b.y1)))
+    }
+
     /// The part of the song at this place of the bar.
     fn seek_at(&self, x: i32) -> f64 {
         ((self.logical(x, 0).0 - BAR_X0) / (BAR_X1 - BAR_X0)).clamp(0.0, 1.0)
@@ -953,7 +985,11 @@ impl<D: Desktop> App<D> {
             self.seek(part * self.player.st.end, now);
         } else if let Some(pressed) = self.pressed.take() {
             if self.hit(x, y) == Some(pressed) {
-                self.act(pressed, now);
+                if self.is_animated(pressed) {
+                    self.act_animated(pressed, now);
+                } else {
+                    self.act(pressed, now);
+                }
             }
         } else {
             self.drop_window();
@@ -985,6 +1021,9 @@ impl<D: Desktop> App<D> {
         let step = if up { 1.0 } else { -1.0 };
         if ctrl {
             return self.set_scale(number(&self.cfg, "scale", 0.85) + step * SCALE_STEP, now);
+        }
+        if self.scroll_list(self.logical(x, y).1, up, now) {
+            return;
         }
         match self.hit(x, y) {
             Some(Hit::Art) => {
@@ -1020,7 +1059,8 @@ impl<D: Desktop> App<D> {
             // off, the list, this song
             Hit::Repeat => self.d.send(Command::Repeat([2, 0, 1][st.repeat.min(2) as usize])),
             Hit::Artist | Hit::Album => self.open_page(hit),
-            _ => {}
+            Hit::Like | Hit::Seek | Hit::Connect => {}
+            _ => self.act_list(hit, now),
         }
     }
 
@@ -1029,8 +1069,7 @@ impl<D: Desktop> App<D> {
         let (Track::Live(song) | Track::Offline(song)) = self.player.track() else { return };
         let query = if hit == Hit::Artist { song.artist.into() } else { format!("{} {}", song.album, song.artist) };
         if !song.title.is_empty() {
-            let (uri, web) = search_links(query.trim());
-            self.d.open_spotify(Some(&uri), Some(&web));
+            self.search(&query);
         }
     }
 

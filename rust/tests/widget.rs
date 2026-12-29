@@ -9,6 +9,8 @@ use coverglow::summary::{Bar, Period, Summary};
 use serde_json::{Value, json};
 use states::{hit, text, widget};
 use std::path::Path;
+use std::rc::Rc;
+use std::sync::Arc;
 
 /// Draw one state and compare picture, strip and click areas.
 fn check(w: &mut Widget, f: &Fixture, c: &Value) -> Result<(), String> {
@@ -68,16 +70,16 @@ fn same_hits(hits: &[HitBox], want: &Value) -> Result<(), String> {
 }
 
 /// The list of a case.
-fn list<'a>(l: &'a Value, thumbs: &'a [Rgba], lines: &'a [(Option<f64>, String)]) -> ListView<'a> {
+fn list(l: &Value, thumbs: &[Rc<Rgba>], lines: Vec<(Option<f64>, String)>) -> ListView {
     let texts = |v: &Value| v.as_str().map(String::from);
     let body = match text(&l["kind"]) {
         "rows" => Body::Rows {
             rows: l["items"].as_array().unwrap().iter().map(|r| ListRow {
-                title: text(&r[0]),
-                sub: text(&r[1]),
+                title: text(&r[0]).into(),
+                sub: text(&r[1]).into(),
                 right: text(&r[2]).into(),
                 thumb: match &r[3] {
-                    Value::Number(i) => Thumb::Cover(&thumbs[i.as_u64().unwrap() as usize]),
+                    Value::Number(i) => Thumb::Cover(thumbs[i.as_u64().unwrap() as usize].clone()),
                     Value::String(_) => Thumb::Calendar,
                     _ => Thumb::Empty,
                 },
@@ -89,7 +91,7 @@ fn list<'a>(l: &'a Value, thumbs: &'a [Rgba], lines: &'a [(Option<f64>, String)]
         "connect" => Body::Connect([0, 1].map(|i| text(&l["text"][i]).into())),
         _ => Body::Lyrics(LyricsView {
             message: texts(&l["message"]),
-            lines,
+            lines: Arc::new(lines),
             synced: l["synced"] == true,
             current: l["cur"].as_u64().map(|i| i as usize),
             offset: l["off"].as_f64().unwrap(),
@@ -101,9 +103,9 @@ fn list<'a>(l: &'a Value, thumbs: &'a [Rgba], lines: &'a [(Option<f64>, String)]
 fn check_list(w: &mut Widget, f: &Fixture, c: &Value) -> Result<(), String> {
     states::prepare(w, f, c);
     let l = &c["list"];
-    let thumbs: Vec<_> = c["covers"].as_array().unwrap().iter().map(|v| w.thumb(&f.image(v))).collect();
+    let thumbs: Vec<_> = c["covers"].as_array().unwrap().iter().map(|v| Rc::new(w.thumb(&f.image(v)))).collect();
     let lines: Vec<_> = l["lines"].as_array().into_iter().flatten().map(|v| (v[0].as_f64(), text(&v[1]).to_string())).collect();
-    compare_card(w, f, c, &list(l, &thumbs, &lines), hit(&l["hover"]))
+    compare_card(w, f, c, &list(l, &thumbs, lines), hit(&l["hover"]))
 }
 
 fn compare_card(w: &mut Widget, f: &Fixture, c: &Value, list: &ListView, hover: Option<Hit>) -> Result<(), String> {
@@ -147,7 +149,7 @@ fn check_stats(w: &mut Widget, f: &Fixture, c: &Value) -> Result<(), String> {
         last_year: get(&c["last_year"]),
         since: get(&c["since"]),
     };
-    let list = ListView { tab: Tab::Stats, collapsed: false, rows: 3, body: Body::Stats(&stats) };
+    let list = ListView { tab: Tab::Stats, collapsed: false, rows: 3, body: Body::Stats(Rc::new(stats)) };
     compare_card(w, f, c, &list, hit(&st["hover"]))
 }
 

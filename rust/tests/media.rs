@@ -87,3 +87,18 @@ fn the_media_service_answers() {
         Err(e) => assert!(!e.is_empty()),
     }
 }
+
+#[test]
+fn a_skip_goes_on_song_by_song() {
+    let fake = Fake::default();
+    let media = start(&fake);
+    ms(100);
+    media.send(Command::Skip(1)); // this Spotify refuses
+    ms(400);
+    assert_eq!(*fake.commands.lock().unwrap(), [Command::Next]);
+    media.send(Command::Skip(3));
+    media.send(Command::Pause);
+    ms(400);
+    assert_eq!(fake.commands.lock().unwrap().len(), 3); // it ended with the first refusal
+    assert_eq!(fake.commands.lock().unwrap()[2], Command::Pause);
+}

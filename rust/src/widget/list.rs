@@ -5,6 +5,7 @@ use super::*;
 use crate::draw::text::{Anchor, fit_text};
 use crate::lang::t_in;
 use crate::palette::mix;
+use std::rc::Rc;
 
 /// Between the two cards.
 pub(super) const GAP: f64 = 8.0;
@@ -47,18 +48,18 @@ impl Tab {
     }
 }
 
-pub struct ListView<'a> {
+pub struct ListView {
     pub tab: Tab,
     /// Only the tabs are shown.
     pub collapsed: bool,
     /// Rows to show at most (setting).
     pub rows: usize,
-    pub body: Body<'a>,
+    pub body: Body,
 }
 
-pub enum Body<'a> {
+pub enum Body {
     Rows {
-        rows: Vec<ListRow<'a>>,
+        rows: Vec<ListRow>,
         /// These are the saved ones: say so.
         offline: bool,
         /// The first row shown and how many there are.
@@ -67,28 +68,27 @@ pub enum Body<'a> {
     Text(String),
     /// Two lines and the button that logs in.
     Connect([String; 2]),
-    Lyrics(LyricsView<'a>),
-    Stats(&'a StatsView),
+    Lyrics(LyricsView),
+    Stats(Rc<StatsView>),
 }
 
-pub struct ListRow<'a> {
-    pub title: &'a str,
-    pub sub: &'a str,
+pub struct ListRow {
+    pub title: String,
+    pub sub: String,
     pub right: String,
-    pub thumb: Thumb<'a>,
+    pub thumb: Thumb,
 }
 
-#[derive(Clone, Copy)]
-pub enum Thumb<'a> {
+pub enum Thumb {
     /// No cover (yet): a note.
     Empty,
     /// From Widget::thumb.
-    Cover(&'a Rgba),
+    Cover(Rc<Rgba>),
     /// On this day last year.
     Calendar,
 }
 
-impl ListView<'_> {
+impl ListView {
     fn body_height(&self) -> f64 {
         match &self.body {
             _ if self.collapsed => 0.0,
@@ -196,7 +196,7 @@ impl Widget {
             self.painter.rr(&mut c.img, frame, self.pal[back], 255);
             self.icon(&mut c.img, tx + 20.0, ty + 20.0, icon, 16, self.pal[color]);
         };
-        match row.thumb {
+        match &row.thumb {
             Thumb::Empty => symbol(icon::MUSIC, "surface_highest", "on_surface_variant"),
             Thumb::Calendar => symbol(icon::CALENDAR, "primary_container", "on_primary_container"),
             Thumb::Cover(img) => c.img.composite(img, py_round(self.x(tx)) as i32, py_round(self.x(ty)) as i32),
@@ -206,9 +206,9 @@ impl Widget {
         if !row.right.is_empty() {
             width -= self.fonts.album.length(&row.right) + self.x(12.0);
         }
-        let title = fit_text(row.title, &mut self.fonts.artist, width);
+        let title = fit_text(&row.title, &mut self.fonts.artist, width);
         self.text(&mut c.img, TITLE, (72.0, middle - 9.0), &title, self.pal["on_surface"], Anchor::LM);
-        let sub = fit_text(row.sub, &mut self.fonts.album, width);
+        let sub = fit_text(&row.sub, &mut self.fonts.album, width);
         self.text(&mut c.img, SMALL, (72.0, middle + 10.0), &sub, soft, Anchor::LM);
         self.text(&mut c.img, SMALL, (W - 24.0, middle), &row.right, soft, Anchor::RM);
         c.hit(hit, 8.0, y, W - 8.0, y + ROW);

@@ -41,7 +41,7 @@ impl Widget {
         let mut c = Canvas { img: Rgba::new(size.0, size.1, [0; 4]), hits: Vec::new() };
         let (w, h, r) = (self.x(W), self.x(MAIN_H), self.x(CARD_R));
         self.card(&mut c.img, Shape::rect(0.0, 0.0, w, h, r));
-        self.cover(&mut c, view);
+        self.draw_cover(&mut c, view);
         let live = matches!(view.track, Track::Live(_));
         if live {
             self.like_button(&mut c, view);
@@ -88,7 +88,7 @@ impl Widget {
 
     // ---- cover and texts
 
-    fn cover(&mut self, c: &mut Canvas, view: &View) {
+    fn draw_cover(&mut self, c: &mut Canvas, view: &View) {
         let (x, y, size) = (16.0, 16.0, 120.0);
         let (cx, cy) = (x + size / 2.0, y + size / 2.0);
         let frame = self.rect(x, y, x + size, y + size, 20.0);

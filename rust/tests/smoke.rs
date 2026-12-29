@@ -1,3 +1,6 @@
+#[path = "common/http.rs"]
+mod http;
+
 use coverglow::app::{App, Pane};
 use coverglow::config::Config;
 use coverglow::log::{self, monotonic};
@@ -9,6 +12,7 @@ use coverglow::win::host::{Host, run_until};
 use coverglow::win::window::{Event, Key};
 use serde_json::json;
 use std::sync::mpsc::{Sender, channel};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources};
 
@@ -42,7 +46,7 @@ fn the_app_starts_draws_and_quits() {
     let mut counts = Vec::new();
     let (commands, sent) = channel();
     for ui in ["neu", "shadcn"] {
-        let cfg = Config::load(&paths.config);
+        let cfg = Arc::new(Config::load(&paths.config));
         cfg.set("ui", json!(ui));
         cfg.set("lang", json!("en"));
         cfg.set("bg", json!("glass"));
@@ -50,7 +54,7 @@ fn the_app_starts_draws_and_quits() {
         cfg.set("duck", json!(false));
         let source = Song(commands.clone());
         let host = Host::new(Media::start(move || Box::new(source)), dpi).unwrap();
-        let mut app = App::new(paths.clone(), cfg, host, dpi, monotonic());
+        let mut app = App::new(paths.clone(), cfg, host, http::FakeHttp::new(|_| http::dropped()), dpi, monotonic());
         let pass = |app: &mut App<Host>, ms| run_until(app, Instant::now() + Duration::from_millis(ms));
         pass(&mut app, 500);
         app.event(Pane::Widget, Event::RightClick { screen: (300, 200) }, monotonic());

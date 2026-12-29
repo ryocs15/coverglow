@@ -38,6 +38,8 @@ const STRIP_Y0: f64 = 144.0;
 const STRIP_Y1: f64 = 194.0;
 /// Height with the list at its longest: the window is made this large once.
 pub const TOTAL_H: f64 = MAIN_H + list::GAP + list::HEAD + 5.0 * list::ROW + list::PAD;
+/// Where the rows of the list begin.
+pub const LIST_TOP: f64 = MAIN_H + list::GAP + list::HEAD;
 /// Corner radius of the card.
 pub const CARD_R: f64 = 28.0;
 /// Length of a wave of the progress bar; its height is given with each frame.
@@ -150,7 +152,7 @@ pub struct View<'a> {
     /// Corner radius of the play button: 28 playing, 16 paused, between while it changes.
     pub play_r: f64,
     /// The card below; None: switched off.
-    pub list: Option<&'a ListView<'a>>,
+    pub list: Option<&'a ListView>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -328,6 +330,10 @@ impl Widget {
         self.cover = cover;
         self.recolor();
         self.fit_cover();
+    }
+
+    pub fn cover(&self) -> Option<&Rgb> {
+        self.cover.as_ref()
     }
 
     /// The blurred wallpaper behind the widget, as large as the picture; None if there is none.

@@ -1,4 +1,6 @@
 mod common;
+#[path = "common/http.rs"]
+mod http;
 
 use coverglow::app::{App, Desktop, Pane, grow};
 use coverglow::config::Config;
@@ -13,6 +15,11 @@ use coverglow::dialog::alarm::Spot;
 use coverglow::palette::Rgb as Color;
 use coverglow::win::hotkeys::Shortcut;
 use coverglow::win::window::{Event, Key};
+use coverglow::net::Request;
+use coverglow::stats::StatsFile;
+use coverglow::summary::Period;
+use coverglow::widget::{Hit, Tab, Top};
+use http::FakeHttp;
 use serde_json::{Value, json};
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
@@ -276,9 +283,19 @@ fn start(settings: Value, st: TrackState) -> Test {
     start_in(dir, settings, st)
 }
 
+fn no_internet() -> Arc<FakeHttp> {
+    FakeHttp::new(|_| http::dropped())
+}
+
 fn start_in(dir: TempDir, settings: Value, st: TrackState) -> Test {
+    start_online(dir, settings, st, no_internet())
+}
+
+/// Without the list below the widget, unless the settings say so.
+fn start_online(dir: TempDir, settings: Value, st: TrackState, http: Arc<FakeHttp>) -> Test {
     let paths = AppPaths::in_dir(dir.path());
-    let cfg = Config::load(&paths.config);
+    let cfg = Arc::new(Config::load(&paths.config));
+    cfg.set("show_queue", json!(false));
     cfg.set("scale", json!(1.0));
     cfg.set("lang", json!("en"));
     for (k, v) in settings.as_object().unwrap() {
@@ -288,7 +305,7 @@ fn start_in(dir: TempDir, settings: Value, st: TrackState) -> Test {
     let full = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     *fake.0.borrow_mut() =
         World { st, under_mouse: Some(Pane::Widget), alpha: 255, volume: Some(0.5), monitors: vec![Monitor { full, work: full }], ..World::default() };
-    let app = App::new(paths, cfg, fake.clone(), 1.0, 100.0);
+    let app = App::new(paths, cfg, fake.clone(), http, 1.0, 100.0);
     Test { app, fake, now: 100.0, dir }
 }
 
@@ -341,6 +358,21 @@ impl Test {
         self.event(Event::Release { x, y });
     }
 
+    fn click_on(&mut self, hit: Hit) {
+        let (x, y) = self.app.place_of(hit).unwrap_or_else(|| panic!("{hit:?} isn't there"));
+        self.click(x, y);
+    }
+
+    /// Let the app and its threads work until this is so.
+    fn wait(&mut self, what: &str, done: impl Fn(&Test) -> bool) {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while !done(self) {
+            assert!(std::time::Instant::now() < end, "waited in vain: {what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            self.pass(0.05);
+        }
+    }
+
     fn cfg(&self, key: &str) -> Value {
         self.app.config().get(key).unwrap_or(Value::Null)
     }
@@ -356,7 +388,7 @@ fn defaults_match_python() {
     let want = common::fixture("defaults").all;
     let dir = tempfile::tempdir().unwrap();
     let paths = AppPaths::in_dir(dir.path());
-    let app = App::new(paths.clone(), Config::load(&paths.config), Fake::default(), 1.0, 0.0);
+    let app = App::new(paths.clone(), Arc::new(Config::load(&paths.config)), Fake::default(), no_internet(), 1.0, 0.0);
     for (key, value) in want.as_object().unwrap() {
         // a dev build runs next to the real app: these would get in its way
         let off = !cfg!(feature = "real-data") && ["hotkeys", "duck"].contains(&key.as_str());
@@ -1232,4 +1264,284 @@ fn a_clicked_toast_goes_at_once() {
     t.pass(0.1);
     let alpha = t.w().toast.as_ref().unwrap().alpha;
     assert!(alpha < 120, "{alpha}"); // it does not wait for the next look at the mouse
+}
+
+// ---- the list below the widget
+
+/// Height of the picture (rows shown to Windows) with a body this high.
+fn with_body(body: usize) -> usize {
+    268 + 8 + 52 + body + 4
+}
+
+fn rows_body(rows: usize) -> usize {
+    with_body(rows * 56 + 10)
+}
+
+fn track_json(name: &str, cover: &str) -> Value {
+    json!({"type": "track", "id": name.to_lowercase(), "name": name, "uri": format!("spotify:track:{name}"), "duration_ms": 61000,
+           "artists": [{"name": "Artist", "uri": "spotify:artist:1"}],
+           "album": {"name": "Album", "uri": "spotify:album:1", "images": [{"width": 64, "url": cover}]}})
+}
+
+/// A Spotify that knows a queue of A, B and C, 7 playlists, and the lyrics of every song.
+fn spotify(r: &Request) -> http::Answer {
+    let url = r.url.as_str();
+    if http::is_token(r) {
+        http::token()
+    } else if url.contains("/me/player/queue") {
+        let queue = ["A", "B", "C"].map(|n| track_json(n, "https://i.scdn.co/red"));
+        http::ok(json!({"currently_playing": track_json("S", "https://i.scdn.co/s"), "queue": queue}))
+    } else if url.contains("/me/playlists") {
+        let list = |i: u64| json!({"name": format!("List {i}"), "uri": format!("spotify:playlist:{i}"), "tracks": {"total": i}, "images": []});
+        http::ok(json!({"items": (0..7).map(list).collect::<Vec<_>>(), "next": null}))
+    } else if url.contains("/me/player/play") {
+        http::status(404)
+    } else if url.contains("lrclib.net") {
+        http::ok(json!({"syncedLyrics": "[00:10.00]one\n[00:20.00]two\n[00:48.00]three\n[00:52.00]four"}))
+    } else if url.contains("i.scdn.co") {
+        Ok(std::fs::read("../icon.png").unwrap())
+    } else {
+        http::ok(json!([true]))
+    }
+}
+
+/// Logged in, with the list switched on.
+fn online(settings: Value, st: TrackState) -> (Test, Arc<FakeHttp>) {
+    let dir = tempfile::tempdir().unwrap();
+    http::logged_in(dir.path()).save();
+    let net = FakeHttp::new(spotify);
+    let mut all = json!({"show_queue": true});
+    all.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
+    (start_online(dir, all, st, net.clone()), net)
+}
+
+fn write_history(dir: &TempDir, songs: usize) {
+    let list: Vec<_> = (0..songs).map(|i| json!({"title": format!("Old {i}"), "artist": "B", "t": 0})).collect();
+    std::fs::write(dir.path().join("history.json"), json!(list).to_string()).unwrap();
+}
+
+#[test]
+fn tabs_switch_with_a_transition() {
+    let mut t = start(json!({"show_queue": true, "queue_collapsed": true}), song("S", false));
+    t.pass(1.0);
+    assert_eq!(t.w().rows, with_body(0));
+    let full = t.w().full;
+    t.click_on(Hit::Tab(Tab::Stats));
+    t.pass(0.5);
+    let frames = t.w().full - full;
+    assert!((12..=17).contains(&frames), "{frames}"); // 0.2 s
+    assert_eq!((t.cfg("list_tab"), t.cfg("queue_collapsed")), (json!("stats"), json!(false)));
+    assert_eq!(t.w().rows, with_body(286));
+    assert_eq!(read_json(&t.dir.path().join("config.json")).unwrap()["list_tab"], "stats");
+    t.click_on(Hit::Collapse);
+    t.pass(0.5);
+    assert_eq!((t.w().rows, t.cfg("queue_collapsed")), (with_body(0), json!(true)));
+    // not logged in: the button is offered
+    t.click_on(Hit::Tab(Tab::Queue));
+    t.pass(0.5);
+    assert_eq!(t.w().rows, with_body(86));
+    assert!(t.app.place_of(Hit::Connect).is_some());
+}
+
+#[test]
+fn the_list_grows_upward_at_the_bottom() {
+    let mut t = start(json!({"show_queue": true, "queue_collapsed": true, "x": 300, "y": 740}), song("S", false));
+    t.pass(1.0);
+    t.click_on(Hit::Tab(Tab::Stats));
+    t.pass(0.5);
+    assert_eq!(t.w().at, (300, 740 - 286));
+    t.click_on(Hit::Collapse);
+    t.pass(0.5);
+    assert_eq!((t.w().at, t.cfg("y")), ((300, 740), json!(740)));
+}
+
+#[test]
+fn the_wheel_scrolls_history_and_playlists() {
+    let dir = tempfile::tempdir().unwrap();
+    write_history(&dir, 5);
+    let mut t = start_in(dir, json!({"show_queue": true, "list_tab": "recent", "queue_rows": 3}), TrackState::default());
+    t.pass(1.0);
+    assert_eq!(t.w().rows, rows_body(3));
+    let wheel = |t: &mut Test, y, up| t.event(Event::Wheel { x: 100, y, up, ctrl: false });
+    let top_row = |t: &mut Test| {
+        t.click_on(Hit::Row(0));
+        t.w().opened.last().unwrap().clone().unwrap()
+    };
+    assert_eq!(top_row(&mut t), "spotify:search:Old%200%20B");
+    for _ in 0..4 {
+        wheel(&mut t, 400, false);
+    }
+    assert_eq!(top_row(&mut t), "spotify:search:Old%202%20B"); // the last three
+    let full = t.w().full;
+    wheel(&mut t, 400, false);
+    assert_eq!(t.w().full, full);
+    wheel(&mut t, 400, true);
+    assert_eq!(top_row(&mut t), "spotify:search:Old%201%20B");
+    assert_eq!(t.w().volume, Some(0.5));
+    wheel(&mut t, 80, true); // over the cover it still changes the volume
+    assert_eq!(t.w().volume, Some(0.55));
+    // another tab begins at the top again
+    t.click_on(Hit::Tab(Tab::Stats));
+    t.click_on(Hit::Tab(Tab::Recent));
+    assert_eq!(top_row(&mut t), "spotify:search:Old%200%20B");
+
+    let (mut t, _) = online(json!({"list_tab": "lists"}), song("S", true));
+    t.wait("the playlists", |t| t.w().rows == rows_body(3));
+    wheel(&mut t, 400, false);
+    t.click_on(Hit::Row(1));
+    t.wait("a refused playlist opens in Spotify", |t| !t.w().opened.is_empty()); // 404: no device
+    assert_eq!(t.w().opened, [Some("spotify:playlist:2".into())]);
+}
+
+#[test]
+fn a_picked_song_shows_at_once() {
+    let (mut t, net) = online(json!({"react": false}), song("S", true));
+    t.wait("the queue", |t| t.w().rows == rows_body(3));
+    t.wait("its covers", |_| net.count("scdn.co/red") == 1);
+    t.pass(1.0);
+    let asked = net.count("/me/player/queue");
+    t.click_on(Hit::Row(1));
+    assert_eq!(t.w().commands, [Command::Skip(2)]);
+    t.pass(0.3);
+    assert_eq!(t.w().rows, rows_body(1)); // A and B left the list
+    assert_eq!(t.app.shown(), ("B".into(), "Artist".into()));
+    // the song in between counts as nothing
+    t.set().under_mouse = None;
+    t.set().st = song("A", true);
+    t.pass(0.4);
+    assert_eq!(t.app.shown().0, "B");
+    assert!(t.w().toast.is_none());
+    http::until("the new queue", || net.count("/me/player/queue") > asked); // the app's clock stands still
+    t.set().st = song("B", true);
+    t.pass(1.0);
+    assert_eq!(t.app.shown().0, "B");
+    assert!(t.w().toast.is_some());
+    let history = read_json(&t.dir.path().join("history.json")).unwrap();
+    let titles: Vec<_> = history.as_array().unwrap().iter().map(|s| s["title"].clone()).collect();
+    assert_eq!(titles, ["B", "S"]);
+}
+
+#[test]
+fn a_pick_that_fails_goes_back() {
+    let (mut t, _) = online(json!({}), song("S", true));
+    t.wait("the queue", |t| t.w().rows == rows_body(3));
+    t.click_on(Hit::Row(0));
+    t.pass(3.3);
+    assert_eq!(t.app.shown().0, "A");
+    t.pass(0.4);
+    assert_eq!(t.app.shown().0, "S");
+}
+
+#[test]
+fn a_row_of_the_saved_queue_does_not_skip() {
+    let dir = tempfile::tempdir().unwrap();
+    http::logged_in(dir.path()).save();
+    std::fs::create_dir(dir.path().join("cache")).unwrap();
+    let saved = json!([{"id": "1", "name": "Old", "sub": "A", "url": null, "dur": 10.0}]);
+    std::fs::write(dir.path().join("cache/queue.json"), saved.to_string()).unwrap();
+    let mut t = start_online(dir, json!({"show_queue": true}), song("S", true), no_internet());
+    t.pass(0.5);
+    assert_eq!(t.w().rows, with_body(56 + 10 + 16)); // and it says that it is the saved one
+    t.click_on(Hit::Row(0));
+    t.pass(0.5);
+    assert!(t.w().commands.is_empty());
+    assert_eq!(t.app.shown().0, "S");
+}
+
+#[test]
+fn a_playlist_without_permission_opens_in_spotify() {
+    let (mut t, net) = online(json!({"list_tab": "lists", "scopes": "playlist-read-private"}), song("S", true));
+    t.wait("the playlists", |t| t.w().rows == rows_body(3));
+    t.click_on(Hit::Row(0));
+    assert_eq!(t.w().opened, [Some("spotify:playlist:0".into())]);
+    assert_eq!(net.count("/me/player/play"), 0);
+}
+
+#[test]
+fn a_lyrics_line_seeks() {
+    let (mut t, net) = online(json!({"list_tab": "lyrics"}), song("S", false)); // at 50 s
+    t.wait("the lyrics", |t| t.app.place_of(Hit::Line(2)).is_some());
+    t.click_on(Hit::Line(3));
+    assert_eq!(t.w().commands, [Command::Seek(52.0)]);
+    t.pass(3.0);
+    // lyrics_timing_is_per_song
+    t.click_on(Hit::Later);
+    t.click_on(Hit::Later);
+    assert_eq!(t.cfg("lyrics_off"), json!({"S\tNova Harbor": 0.5}));
+    t.click_on(Hit::Line(3));
+    assert_eq!(t.w().commands.last(), Some(&Command::Seek(52.5)));
+    t.set().st = song("Other", false);
+    t.wait("the other lyrics", |_| net.count("track_name=Other") == 1);
+    t.wait("and them on the screen", |t| t.app.place_of(Hit::Line(3)).is_some());
+    t.click_on(Hit::Line(3));
+    assert_eq!(t.w().commands.last(), Some(&Command::Seek(52.0)));
+    t.set().st = song("S", false);
+    t.pass(1.0);
+    t.click_on(Hit::InTime);
+    assert_eq!(t.cfg("lyrics_off"), json!({}));
+}
+
+#[test]
+fn opening_a_bar_and_going_up() {
+    let dir = tempfile::tempdir().unwrap();
+    let day = json!({"sec": 100.0, "plays": 1, "artists": {"A": 100.0}, "tracks": {"T\tA": 100.0}});
+    let year = chrono::Datelike::year(&chrono::Local::now()) - 1;
+    let stats = json!({"days": {format!("{year}-03-05"): day}});
+    serde_json::from_value::<StatsFile>(stats.clone()).unwrap();
+    std::fs::write(dir.path().join("stats.json"), stats.to_string()).unwrap();
+    let mut t = start_in(dir, json!({"show_queue": true, "list_tab": "stats"}), song("S", false));
+    t.pass(1.0);
+    let period = |t: &Test| t.cfg("stats_period");
+    t.click_on(Hit::Period(Period::All));
+    assert_eq!(period(&t), "all");
+    t.click_on(Hit::Bar(0));
+    assert_eq!(period(&t), format!("y{year}"));
+    t.click_on(Hit::Bar(2));
+    assert_eq!(period(&t), format!("m{year}-03"));
+    t.click_on(Hit::TopRow(0));
+    t.click_on(Hit::Top(Top::Tracks));
+    t.click_on(Hit::TopRow(0));
+    let opened = ["spotify:search:A", "spotify:search:T%20A"].map(|u| Some(u.to_string()));
+    assert_eq!(t.w().opened, opened);
+    t.click_on(Hit::PeriodUp);
+    assert_eq!(period(&t), format!("y{year}"));
+    t.click_on(Hit::PeriodUp);
+    assert_eq!(period(&t), "all");
+}
+
+#[test]
+fn the_queue_is_refreshed_when_it_comes_into_view() {
+    let (mut t, net) = online(json!({"list_tab": "stats"}), song("S", false));
+    t.wait("the first queue", |_| net.count("/me/player/queue") >= 1);
+    let asked = net.count("/me/player/queue");
+    t.click_on(Hit::Tab(Tab::Queue));
+    t.wait("another one", |_| net.count("/me/player/queue") > asked);
+}
+
+#[test]
+fn an_idle_list_is_not_redrawn() {
+    for tab in ["queue", "recent", "lists", "lyrics", "stats"] {
+        let dir = tempfile::tempdir().unwrap();
+        write_history(&dir, 5);
+        let mut t = start_in(dir, json!({"show_queue": true, "list_tab": tab}), song("S", false));
+        t.pass(2.0);
+        std::thread::sleep(std::time::Duration::from_millis(50)); // the lyrics' answer
+        t.pass(2.0);
+        let (full, parts) = (t.w().full, t.w().parts);
+        t.pass(10.0);
+        assert_eq!((t.w().full, t.w().parts), (full, parts), "{tab}");
+    }
+}
+
+#[test]
+fn a_new_song_enters_the_history_once() {
+    let mut t = start(json!({}), song("S", true));
+    t.pass(2.0);
+    t.set().st = song("T", true);
+    t.pass(2.0);
+    t.set().st = song("T", true); // its cover came
+    t.pass(2.0);
+    let history = read_json(&t.dir.path().join("history.json")).unwrap();
+    assert_eq!(history.as_array().unwrap().len(), 2);
+    assert_eq!(history[0]["title"], "T");
 }
