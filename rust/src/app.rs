@@ -34,6 +34,8 @@ const SCALE_STEP: f64 = 0.05;
 pub enum MenuChoice {
     /// A setting and its new value.
     Set(&'static str, &'static str),
+    /// A setting that is on or off.
+    Toggle(&'static str),
     Quit,
 }
 
@@ -689,6 +691,10 @@ impl<D: Desktop> App<D> {
                 Some(MenuChoice::Set(key, value)) => {
                     self.choose(key, value);
                     self.render(now);
+                }
+                Some(MenuChoice::Toggle(key)) => {
+                    self.cfg.set(key, (!is_on(&self.cfg, key)).into());
+                    self.cfg.save();
                 }
                 Some(MenuChoice::Quit) => self.quitting = true,
                 None => {}

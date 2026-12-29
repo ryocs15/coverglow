@@ -8,7 +8,7 @@ use std::io;
 
 /// Copy settings, stats, history and the last song, unless the dev folder already has settings.
 /// Without the Spotify login (two apps must not share one: renewing it in one would log the other
-/// out), the window position (it would open exactly on top of the real widget) and the volume to
+/// out), the window position and its lock (it would open exactly on top of the real widget) and the volume to
 /// restore. The real folder is only read.
 pub fn seed(real: &AppPaths, dev: &AppPaths) {
     if dev.config.exists() || !real.config.exists() {
@@ -32,7 +32,7 @@ fn copy(real: &AppPaths, dev: &AppPaths) -> io::Result<()> {
     }
     let mut cfg: Value = serde_json::from_slice(&fs::read(&real.config)?)?;
     if let Some(cfg) = cfg.as_object_mut() {
-        for key in ["refresh_token", "refresh_token_enc", "x", "y", "vol_restore"] {
+        for key in ["refresh_token", "refresh_token_enc", "x", "y", "locked", "vol_restore"] {
             cfg.shift_remove(key);
         }
     }

@@ -369,6 +369,22 @@ fn a_locked_widget_does_not_move() {
 }
 
 #[test]
+fn the_menu_unlocks_the_widget() {
+    let mut t = start(json!({"locked": true}), song("S", false));
+    t.pass(1.0);
+    for locked in [false, true] {
+        t.set().choice = Some(MenuChoice::Toggle("locked"));
+        t.event(Event::RightClick { screen: (5, 5) });
+        assert_eq!(t.cfg("locked"), json!(locked));
+        let at = t.w().at;
+        t.event(Event::Press { x: EMPTY.0, y: EMPTY.1, screen: (at.0 + EMPTY.0, at.1 + EMPTY.1) });
+        t.event(Event::Move { x: 0, y: 0, screen: (700, 400) });
+        t.event(Event::Release { x: EMPTY.0, y: EMPTY.1 });
+        assert_eq!(t.w().at != at, !locked);
+    }
+}
+
+#[test]
 fn a_lost_mouse_ends_the_drag() {
     let mut t = start(json!({}), song("S", true));
     t.pass(1.0);

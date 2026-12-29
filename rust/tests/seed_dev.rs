@@ -12,7 +12,7 @@ fn dev_data_is_copied_once_without_the_login() {
     seed(&real, &dev); // no real app: nothing to copy
     assert_eq!(fs::read_dir(dev_dir.path()).unwrap().count(), 0);
 
-    let config = json!({"lang": "tr", "ui": "neu", "x": 5, "y": 6, "vol_restore": 0.7, "client_id": "c",
+    let config = json!({"lang": "tr", "ui": "neu", "x": 5, "y": 6, "locked": true, "vol_restore": 0.7, "client_id": "c",
                         "refresh_token_enc": "secret", "refresh_token": "secret"});
     fs::write(&real.config, config.to_string()).unwrap();
     fs::write(&real.stats, r#"{"days": {}}"#).unwrap();

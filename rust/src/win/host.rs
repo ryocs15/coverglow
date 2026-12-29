@@ -137,6 +137,10 @@ impl Desktop for Host {
                 }
                 add(menu, MF_SEPARATOR, 0, "");
             }
+            let locked = cfg.get("locked") == Some(true.into());
+            let flags = if locked { MF_STRING | MF_CHECKED } else { MF_STRING };
+            add(menu, flags, choices.len(), &t("m_lock", &[]));
+            choices.push(Some(MenuChoice::Toggle("locked")));
             add(menu, MF_STRING, choices.len(), &t("m_close", &[]));
             choices.push(Some(MenuChoice::Quit));
             // without these two a click elsewhere wouldn't close it
