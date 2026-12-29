@@ -8,6 +8,8 @@ use std::path::Path;
 
 pub struct Fixture {
     pub cases: Vec<Value>,
+    /// The JSON of a part that is not a list of cases.
+    pub all: Value,
     bin: Vec<u8>,
 }
 
@@ -16,7 +18,12 @@ pub fn fixture(part: &str) -> Fixture {
     let read = |ext: &str| {
         fs::read(dir.join(format!("{part}.{ext}"))).expect("run rust/tools/golden_draw.py first")
     };
-    Fixture { cases: serde_json::from_slice(&read("json")).unwrap(), bin: read("bin") }
+    let json = serde_json::from_slice(&read("json")).unwrap();
+    let (cases, all) = match json {
+        Value::Array(cases) => (cases, Value::Null),
+        other => (Vec::new(), other),
+    };
+    Fixture { cases, all, bin: read("bin") }
 }
 
 impl Fixture {

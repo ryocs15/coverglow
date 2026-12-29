@@ -143,6 +143,17 @@ impl Rgba {
         }
     }
 
+    /// The bytes Windows wants for a window with transparency.
+    pub fn premultiplied_bgra(&self) -> Vec<u8> {
+        let mut out = self.data.clone();
+        for p in out.as_chunks_mut::<4>().0 {
+            let [r, g, b, a] = *p;
+            let dim = |v: u8| mul255(v as u32, a as u32) as u8;
+            *p = [dim(b), dim(g), dim(r), a];
+        }
+        out
+    }
+
     /// Lay src over this image (Pillow's alpha_composite).
     pub fn composite(&mut self, src: &Rgba, x: i32, y: i32) {
         const BITS: u32 = 7;

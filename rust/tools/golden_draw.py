@@ -502,6 +502,90 @@ def sheet(folder):
     print(f"{len(rows)} states, largest difference {worst}: {path}")
 
 
+@part
+def motion(px):
+    """Music level, wave, play button and window fade over many made-up frames."""
+    import inspect
+    from types import SimpleNamespace
+    rnd, now, out = random.Random(9), 100.0, []
+    vol = SimpleNamespace(value=0.0, peak=lambda names: vol.value, get=lambda: None)
+    a = SimpleNamespace(cfg={"react": True, "wave": True, "duck": False, "fps": 60}, volume=vol, level=0.0, mini=False,
+                        _lvl_lo=None, _lvl_hi=None, _vol_pending=None, _duck=None, _duck_fade=None, sleep_fade=None,
+                        _alarm_fade=None, play_r=18.0, amp=0.0, phase=0.0)
+    # the animation part of _tick_body, as it is in the app
+    src = inspect.getsource(s.App._tick_body)
+    src = src[src.index("        # play button shape morph"):src.index("        self._render_all()\n")]
+    code = compile("animating = False\n" + inspect.cleandoc(src), "tick", "exec")
+    for i in range(600):
+        dt = rnd.choice((0.015625, 0.015625, 0.031, 0.2, 0.09))
+        now += dt
+        playing = (i // 70) % 3 != 2
+        a.cfg["react"], a.cfg["wave"] = (i // 150) % 2 == 0, (i // 200) != 1
+        vol.value = 0.0 if rnd.random() < 0.05 else rnd.uniform(0.3, 0.9)
+        s.App._audio_tick(a, now, {"ok": True}, playing)
+        env = {"self": a, "playing": playing, "dt": dt, "AMP": s.AMP, "LAM": s.LAM}
+        exec(code, env)
+        out.append({"dt": dt, "now": now, "playing": playing, "react": a.cfg["react"], "wave": a.cfg["wave"], "peak": vol.value,
+                    "level": a.level, "amp": a.amp, "phase": a.phase, "play_r": a.play_r, "moving": env["animating"]})
+    fades = []
+    for ms in (s.FRAME_MS, 2 * s.FRAME_MS):
+        for cur in range(0, 256, 5):
+            for target in (0, 60, 153, 255):
+                w = SimpleNamespace(_alpha_job=None, _target_alpha=lambda: target, frame_ms=lambda: ms, _alpha_step=None,
+                                    surface=SimpleNamespace(alpha=cur, _commit=lambda r: None),
+                                    root=SimpleNamespace(after=lambda ms, f: None))
+                s.App._alpha_step(w)
+                fades.append([cur, target, ms, w.surface.alpha])
+    targets = []
+    for opacity in (100, 85, 33):
+        for idle in (60, 95, 25):
+            for hover in (True, False):
+                for inside in (True, False):
+                    w = SimpleNamespace(cfg={"opacity": opacity, "idle_opacity": idle, "hover_opaque": hover}, inside=inside)
+                    targets.append([opacity, idle, hover, inside, s.App._target_alpha(w)])
+    return {"frames": out, "fades": fades, "targets": targets}
+
+
+@part
+def transition(px):
+    """Cross-fades between two pictures of the widget, and the bytes a window gets."""
+    from types import SimpleNamespace
+    rnd, out, clock = random.Random(10), [], s.time.monotonic
+    w, wide = 120, 128   # the card and the whole window
+    for old_h, new_h in ((90, 90), (90, 40), (40, 90)):
+        a_img, b_img = noise(rnd, wide, 96, "RGBA"), noise(rnd, wide, 96, "RGBA")
+        at = px.add(a_img), px.add(b_img)
+        for bottom in (False, True):
+            for r0, r1, ui in ((28, 28, "material"), (28, 16, "neu"), (28, 16, "shadcn")):
+                s.set_style(ui, 1)
+                mini = [r0 == 16, r1 == 16]
+                a = SimpleNamespace(_morph=None, _frame=a_img, _shown_h=old_h, mini=mini[0], S=1, WMAX=wide, WP=w, base_key=None,
+                                    _anchor={"bottom": bottom, "deferred": None}, MORPH_S=0.26, _morph_step=lambda: None,
+                                    _take_move=lambda: None, _finish_morph=lambda: None)
+                shown = []
+                a.surface = SimpleNamespace(full=lambda img, h, pos=None: shown.append(img))
+
+                def change():
+                    a.mini = mini[1]
+
+                def render():
+                    a._frame, a._shown_h = b_img, new_h
+                a._render_all = render
+                s.time.monotonic = lambda: 50.0
+                old_mini_h, s.MINI_H = s.MINI_H, 32   # radius 16 in mini mode
+                s.App._transition(a, change, dur=0.35)
+                s.MINI_H = old_mini_h
+                for t in (0.0, 0.03, 0.1, 0.22, 0.4):
+                    s.time.monotonic = lambda: 50.0 + t
+                    s.App._morph_step(a)
+                    img = shown.pop()
+                    out.append({"ui": ui, "old": at[0], "new": at[1], "heights": [old_h, new_h], "w": w, "bottom": bottom,
+                                "radii": [a._morph["r0"], a._morph["r1"]], "t": t, "out": px.add(img),
+                                "bgra": px.add(s.LayeredSurface.to_bgra(img), img.size, 4)})
+    s.time.monotonic = clock
+    return out
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["sheet"]:
         sheet(sys.argv[2])

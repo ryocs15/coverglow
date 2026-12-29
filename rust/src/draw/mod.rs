@@ -8,3 +8,4 @@ pub mod quantize;
 pub mod scale;
 pub mod shapes;
 pub mod text;
+pub mod transition;
