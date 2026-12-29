@@ -161,6 +161,47 @@ def scale(px):
     return out
 
 
+@part
+def shapes(px):
+    """ImageDraw's filled shapes on a mask."""
+    rnd, out = random.Random(4), []
+
+    def draw(op, size, **args):
+        m = Image.new("L", size, 0)
+        d = ImageDraw.Draw(m)
+        try:
+            if op == "ellipse":
+                d.ellipse(args["box"], fill=255)
+            elif op == "rounded":
+                d.rounded_rectangle(args["box"], radius=args["r"], fill=255)
+            else:
+                d.line(args["points"], fill=255, width=args["width"], joint="curve")
+        except ValueError:
+            return   # turned inside out: Pillow refuses
+        out.append({"op": op, **args, "out": px.add(m)})
+    for i in range(150):
+        w, h = rnd.randint(1, 120), rnd.randint(1, 120)
+        x0, y0 = rnd.uniform(-12, w * .6), rnd.uniform(-12, h * .6)
+        bw, bh = rnd.choice(((1, 1), (rnd.uniform(0, 5), rnd.uniform(0, 60)), (rnd.uniform(0, 130),) * 2,
+                             (rnd.uniform(0, 130), rnd.uniform(0, 130)), (rnd.randint(0, 6), rnd.randint(0, 6))))
+        box = (x0, y0, x0 + bw, y0 + bh)
+        if i % 3 == 0:
+            box = tuple(map(round, box))
+        draw("ellipse", (w, h), box=box)
+        for r in (0, rnd.uniform(0, 3), rnd.uniform(3, 40), min(bw, bh) / 2, min(bw, bh) / 2 - 0.4, 200):
+            draw("rounded", (w, h), box=box, r=r)
+    for sc in (0.6, 0.75, 1, 1.5, 1.8):
+        w, h = math.ceil((332 + 36 + 4) * sc) * 4, math.ceil(16 * sc) * 4
+        for amp in (0, 0.25, 1.5, 3, 5.25):
+            pts = [(xb, h / 2 + amp * sc * 4 * math.sin(2 * math.pi * (xb / (4 * sc)) / 36))
+                   for xb in range(0, w + 1, 3)]
+            draw("line", (w, h), points=pts, width=max(1, round(4 * sc * 4)))
+    for _ in range(40):   # sharp turns
+        pts = [(rnd.uniform(-5, 90), rnd.uniform(-5, 70)) for _ in range(rnd.randint(2, 6))]
+        draw("line", (80, 60), points=pts, width=rnd.choice((2, 3, 4, 5, 8, 9, 14)))
+    return out
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     for name in sys.argv[1:] or PARTS:

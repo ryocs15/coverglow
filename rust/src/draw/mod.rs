@@ -4,3 +4,4 @@
 pub mod ft;
 pub mod image;
 pub mod scale;
+pub mod shapes;
