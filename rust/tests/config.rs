@@ -35,6 +35,20 @@ fn corrupt_config_is_set_aside_not_overwritten() {
 }
 
 #[test]
+fn half_an_emoji_does_not_cost_the_settings() {
+    // Python writes a title cut in the middle of an emoji as a lone \ud83d and reads it back
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("config.json");
+    let text = r#"{"a": "x\ud83d", "b": "\ude00\ud83d\ude00", "c": "\\ud83d", "lang": "tr"}"#;
+    fs::write(&p, text).unwrap();
+    let c = Config::load(&p);
+    let want = [("a", "x\u{fffd}"), ("b", "\u{fffd}😀"), ("c", "\\ud83d"), ("lang", "tr")];
+    for (key, value) in want {
+        assert_eq!(c.get(key), Some(json!(value)), "{key}");
+    }
+}
+
+#[test]
 fn config_keeps_unknown_keys() {
     let dir = tempfile::tempdir().unwrap();
     let p = dir.path().join("config.json");

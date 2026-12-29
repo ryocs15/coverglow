@@ -135,7 +135,9 @@ files = {
         {"endTime": "2025-06-03 11:00", "msPlayed": 35000, "trackName": "Song", "artistName": "Artist"},
     ],
     "c_more.json": [ext("2015-06-01T12:00:00Z", "Old", "Ancient", 200000),
-                    ext("2025-06-01T12:30:00Z", "Song", "Artist", 61234)],
+                    ext("2025-06-01T12:30:00Z", "Song", "Artist", 61234),
+                    # Turkey was UTC+2 then; Python on Windows uses today's UTC+3: the next day
+                    ext("2015-01-10T21:30:00Z", "Winter", "Ancient", 40000)],
 }
 paths = []
 for name, recs in files.items():

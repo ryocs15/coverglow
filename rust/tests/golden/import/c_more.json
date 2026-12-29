@@ -10,5 +10,11 @@
   "ms_played": 61234,
   "master_metadata_track_name": "Song",
   "master_metadata_album_artist_name": "Artist"
+ },
+ {
+  "ts": "2015-01-10T21:30:00Z",
+  "ms_played": 40000,
+  "master_metadata_track_name": "Winter",
+  "master_metadata_album_artist_name": "Ancient"
  }
 ]

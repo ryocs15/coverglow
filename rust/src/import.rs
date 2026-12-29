@@ -2,8 +2,8 @@
 
 use crate::num::{py_round, py_round_to};
 use crate::stats::Day;
-use crate::store::{ReadError, read_json, save_text, set_aside};
-use chrono::{DateTime, Local, NaiveDateTime, Timelike, Utc};
+use crate::store::{ReadError, parse_json, read_json, save_text, set_aside};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, Timelike, Utc};
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -81,7 +81,7 @@ pub fn import_spotify_history(paths: &[PathBuf], out: &Path) -> io::Result<Optio
         if !seen.insert((minute, p.title.to_string(), p.artist.to_string(), p.ms.to_bits())) {
             continue;
         }
-        let local = p.when.with_timezone(&Local);
+        let local = local_time(p.when);
         let sec = p.ms / 1000.0;
         let (a, t) = file.track_no(p.title, p.artist);
         let d = file.days.entry(local.format("%Y-%m-%d").to_string()).or_default();
@@ -119,7 +119,7 @@ pub fn import_spotify_history(paths: &[PathBuf], out: &Path) -> io::Result<Optio
 fn records(paths: &[PathBuf]) -> io::Result<Vec<Value>> {
     let mut out = Vec::new();
     let mut add = |bytes: &[u8]| -> io::Result<()> {
-        if let Value::Array(items) = serde_json::from_slice(bytes)? {
+        if let Value::Array(items) = parse_json(bytes)? {
             out.extend(items);
         }
         Ok(())
@@ -142,6 +142,24 @@ fn records(paths: &[PathBuf]) -> io::Result<Vec<Value>> {
         }
     }
     Ok(out)
+}
+
+/// Local time as Python's astimezone() gives it on Windows: today's time zone rules for every
+/// year. chrono knows the historical ones (Turkey was UTC+2 in winter until 2016), which would
+/// move old plays to another day than the days already in stats_import.json.
+fn local_time(when: DateTime<Utc>) -> NaiveDateTime {
+    unsafe extern "C" {
+        /// The C runtime's struct tm: sec, min, hour, mday, mon, year, wday, yday, isdst.
+        fn _localtime64_s(tm: *mut [i32; 9], time: *const i64) -> i32;
+    }
+    let mut tm = [0; 9];
+    // SAFETY: both pointers are valid for the call, and [i32; 9] has the layout of struct tm.
+    let ok = unsafe { _localtime64_s(&mut tm, &when.timestamp()) } == 0;
+    let [sec, min, hour, day, month, year, ..] = tm;
+    NaiveDate::from_ymd_opt(year + 1900, month as u32 + 1, day as u32)
+        .and_then(|d| d.and_hms_opt(hour as u32, min as u32, sec as u32))
+        .filter(|_| ok)
+        .unwrap_or_else(|| when.with_timezone(&Local).naive_local())
 }
 
 struct Play<'a> {

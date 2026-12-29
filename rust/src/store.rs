@@ -59,9 +59,45 @@ pub fn read_json_wait(path: &Path, wait: Duration) -> Result<Value, ReadError> {
             Err(e) => return Err(ReadError::Io(e)),
         }
     };
-    let data = serde_json::from_slice(&bytes).map_err(|e| ReadError::Broken(e.to_string()))?;
+    let data = parse_json(&bytes).map_err(|e| ReadError::Broken(e.to_string()))?;
     unread().remove(path);
     Ok(data)
+}
+
+/// Parse JSON as leniently as Python does with half an emoji (a lone \\ud83d escape, from a title
+/// cut in the middle): it becomes U+FFFD instead of making the whole file unreadable.
+pub fn parse_json(bytes: &[u8]) -> serde_json::Result<Value> {
+    serde_json::from_slice(bytes).or_else(|e| match mend_surrogates(bytes) {
+        Some(mended) => serde_json::from_slice(&mended),
+        None => Err(e),
+    })
+}
+
+/// The text with every unpaired surrogate escape replaced; None if there is none.
+fn mend_surrogates(bytes: &[u8]) -> Option<Vec<u8>> {
+    let escape = |i: usize| -> Option<u32> {
+        let hex = bytes.get(i..i + 6)?.strip_prefix(b"\\u")?;
+        u32::from_str_radix(std::str::from_utf8(hex).ok()?, 16).ok()
+    };
+    let mut out = Vec::with_capacity(bytes.len());
+    let (mut i, mut mended) = (0, false);
+    while i < bytes.len() {
+        let next = escape(i + 6);
+        let len = match (bytes[i], escape(i)) {
+            (_, Some(0xD800..0xDC00)) if matches!(next, Some(0xDC00..0xE000)) => 12,
+            (_, Some(0xD800..0xE000)) => {
+                out.extend(b"\\ufffd");
+                mended = true;
+                i += 6;
+                continue;
+            }
+            (b'\\', _) => 2, // any other escape, "\\\\" included: its second byte starts nothing
+            _ => 1,
+        };
+        out.extend(&bytes[i..(i + len).min(bytes.len())]);
+        i += len;
+    }
+    mended.then_some(out)
 }
 
 /// Write to a temp file first, then swap it in: an interrupted write leaves the old file intact.
@@ -113,7 +149,7 @@ pub fn cache_trim(cache: &Path, kind: &str, keep: usize) {
 
 /// Parsed JSON cache file, or None if missing / broken (a cache is never worth an error).
 pub fn cache_read(path: &Path) -> Option<Value> {
-    serde_json::from_slice(&fs::read(path).ok()?).ok()
+    parse_json(&fs::read(path).ok()?).ok()
 }
 
 /// Write bytes whole (temp file + rename) or not at all; a cache that can't be written is skipped.

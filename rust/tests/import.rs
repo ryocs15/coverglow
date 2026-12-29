@@ -23,7 +23,8 @@ fn play(ts: &str, title: &str, artist: &str, ms: u64) -> Value {
            "master_metadata_album_artist_name": artist})
 }
 
-/// Same summary, same file (text and order) and same loaded days as Python wrote.
+/// Same summary, same file (text and order) and same loaded days as Python wrote. Days and hours
+/// are local time: on a PC in another time zone run tools/golden.py first.
 fn check_golden(paths: &[PathBuf], out: &Path) {
     let want: Value = serde_json::from_str(include_str!("golden/import_expected.json")).unwrap();
     let got = import_spotify_history(paths, out).unwrap().unwrap();
@@ -101,6 +102,16 @@ fn import_matches_python() {
     let d = tempfile::tempdir().unwrap();
     let paths = GOLDEN.map(|(name, text)| put(d.path(), name, serde_json::from_str(text).unwrap()));
     check_golden(&paths, &d.path().join("stats_import.json"));
+}
+
+#[test]
+fn half_an_emoji_does_not_stop_the_import() {
+    let d = tempfile::tempdir().unwrap();
+    let record = play("2025-06-01T12:00:00Z", "S", "A", 40000).to_string();
+    let p = d.path().join("a.json");
+    fs::write(&p, format!("[{}, \"user_agent\": \"x\\ud83d\"}}]", record.trim_end_matches('}'))).unwrap();
+    let got = import_spotify_history(&[p], &d.path().join("stats_import.json"));
+    assert_eq!(got.unwrap().unwrap().n, 1);
 }
 
 #[test]
