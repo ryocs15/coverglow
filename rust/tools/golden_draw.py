@@ -1277,6 +1277,125 @@ def dialog_parts(px):
     return out
 
 
+def client_picture(top):
+    """What a window shows inside its frame."""
+    import ctypes
+    from ctypes import wintypes
+    user, gdi = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+    for f in (user.GetDC, gdi.CreateCompatibleDC, gdi.CreateCompatibleBitmap, gdi.SelectObject, user.GetParent):
+        f.restype = ctypes.c_void_p
+        f.argtypes = [ctypes.c_void_p] + [ctypes.c_int] * 2 if f is gdi.CreateCompatibleBitmap else \
+            [ctypes.c_void_p] * (2 if f is gdi.SelectObject else 1)
+    hwnd = user.GetParent(top.winfo_id())
+    r = wintypes.RECT()
+    user.GetClientRect(ctypes.c_void_p(hwnd), ctypes.byref(r))
+    screen = user.GetDC(None)
+    dc = gdi.CreateCompatibleDC(screen)
+    bmp = gdi.CreateCompatibleBitmap(screen, r.right, r.bottom)
+    gdi.SelectObject(dc, bmp)
+    user.PrintWindow(ctypes.c_void_p(hwnd), ctypes.c_void_p(dc), 3)
+    head = (ctypes.c_uint32 * 10)(40, r.right, (-r.bottom) & 0xFFFFFFFF, 1 | 32 << 16)
+    data = ctypes.create_string_buffer(r.right * r.bottom * 4)
+    gdi.GetDIBits(ctypes.c_void_p(dc), ctypes.c_void_p(bmp), 0, r.bottom, data, head, 0)
+    gdi.DeleteDC(ctypes.c_void_p(dc))
+    gdi.DeleteObject(ctypes.c_void_p(bmp))
+    user.ReleaseDC(None, ctypes.c_void_p(screen))
+    return Image.frombuffer("RGB", (r.right, r.bottom), data, "raw", "BGRX", 0, 1)
+
+
+@part
+def dialogs(px):
+    """The windows as Tk shows them to look at beside Rust's; no account, no real data."""
+    import ctypes
+    from types import SimpleNamespace
+    rnd, app, out = random.Random(25), WidgetApp(), []
+    a, cover = app.a, abstract_cover(rnd, 300, 4)
+    small = [abstract_cover(rnd, 64, 3) for _ in range(3)]
+    cover_at, small_at = px.add(cover), [px.add(c) for c in small]
+    names = [("Golden Hour Drive", "The Paper Moons"), ("Şarkıların Sonuna Kadar Uzanan Çok Uzun Bir Ad", "Çeşitli Sanatçılar, İnci & Gökçe"),
+             ("夜明けのうた そして続く長い物語", "星野"), ("A", "B"), ("Fuego 🔥", "Şebnem"), ("Tidal Lines", "Nova Harbor"), ("Golden Years", "Nova Harbor")]
+    names += [(f"Golden Song {i}", "The Paper Moons") for i in range(12)]
+    days = {}
+    for i, day in enumerate(("2021-03-04", "2021-08-09", "2023-02-05", "2024-06-07", "2024-12-31", "2025-01-01", "2025-07-08")):
+        tracks = {f"{t}\t{n.split(', ')[0]}": float(rnd.randint(1, 90) * 100) for t, n in names if rnd.random() < .8 or i == 0}
+        artists = {}
+        for k, v in tracks.items():
+            artists[k.split("\t")[1]] = artists.get(k.split("\t")[1], 0.0) + v
+        days[day] = {"sec": sum(tracks.values()), "plays": len(tracks), "artists": artists, "tracks": tracks,
+                     "counts": {k: rnd.randint(1, 9) for k in tracks}, "hours": {"9": 100.0, str(10 + i): 900.0}}
+    items = [{"id": "x", "uri": "spotify:track:x", "name": t, "artist": n, "dur": 61.0 + 37 * i, "img": f"u{i % 4}" if i % 4 < 3 else None}
+             for i, (t, n) in enumerate(names[:8])]
+    track = {"name": "Golden Hour Drive", "artists": [{"name": "The Paper Moons", "uri": "spotify:artist:1"}, {"name": "Nova Harbor", "uri": "spotify:artist:2"}],
+             "album": {"name": "Coastline", "uri": "spotify:album:1", "album_type": "album", "release_date": "2025-03-14",
+                       "release_date_precision": "day", "total_tracks": 12},
+             "duration_ms": 214000, "track_number": 3, "disc_number": 2, "explicit": True, "external_ids": {"isrc": "TRABC2500001"}}
+    setup = s._Dialog._setup
+
+    def unseen(self, *args):
+        self_ok = setup(self, *args)
+        # Tk paints on the screen only: there, but invisible and transparent for the mouse
+        self.top.geometry("+50+50")
+        self.top.attributes("-alpha", 0.0)
+        self.top.update_idletasks()
+        user, hwnd = ctypes.windll.user32, int(self.top.frame(), 16)
+        user.SetWindowLongW(hwnd, -20, user.GetWindowLongW(hwnd, -20) | 0x20)
+        self.top.focus_force = lambda: None
+        return self_ok
+    s._Dialog._setup = unseen
+    a._position = lambda: (50.0, 214.0)
+    a.stats, a.imported = {"days": days}, {}
+    a.import_ver += 1
+    a._index_imported()
+
+    def add(name, kind, ui, light, lang, dpi, **data):
+        look = LOOK | {"ui": ui, "light": light, "lang": lang, "scale": dpi}
+        app.set(look, VIEW, STRIP, cover, None)
+        a._render_base(True, [], None)
+        a.root.tk.call("tk", "scaling", 96 * dpi / 72)
+        a.web = SimpleNamespace(connected=data.get("connected", True), current=None, liked_state=lambda t: True, has_control=True,
+                                thumbs={f"u{i}": c for i, c in enumerate(small)})
+        a.cfg["client_id"] = ""
+        if kind == "connect":
+            d = s.ConnectDialog(a, reauth=data["reauth"])
+        elif kind == "search":
+            d = s.SearchDialog(a)
+            if data["connected"]:
+                d._show(items)
+        elif kind == "song":
+            d = s.SongDialog(a)
+            if data["loaded"]:
+                d._apply({"t": track})
+        elif kind == "history":
+            d = s.HistoryDialog(a, data["query"])
+        elif kind == "recap":
+            d = s.RecapWindow(a, 2025)
+        else:
+            d = s.AlarmDialog(a)
+        for _ in range(12):
+            d.top.update()
+            time.sleep(0.02)
+        out.append({"name": name, "kind": kind, "look": look, "data": data, "cover": cover_at, "small": small_at, "days": days, "items": items,
+                    "track": track, "out": px.add(client_picture(d.top))})
+        d.close()
+    add("connect", "connect", "material", False, "en", 1, reauth=False)
+    add("connect again", "connect", "shadcn", True, "tr", 1.5, reauth=True)
+    add("connect neu", "connect", "neu", True, "en", 1, reauth=True)
+    add("search", "search", "neu", False, "en", 1, connected=True)
+    add("search 150", "search", "material", True, "tr", 1.5, connected=True)
+    add("search no account", "search", "shadcn", False, "en", 1, connected=False)
+    add("song", "song", "shadcn", False, "en", 1, loaded=True)
+    add("song short", "song", "material", True, "tr", 1, loaded=False)
+    add("song neu", "song", "neu", True, "tr", 1.5, loaded=True)
+    add("history", "history", "material", False, "en", 1, query="golden")
+    add("history all", "history", "shadcn", True, "tr", 1, query="o")
+    add("history neu", "history", "neu", False, "en", 1.5, query="nova")
+    add("recap", "recap", "material", False, "en", 1)
+    add("recap neu", "recap", "neu", True, "tr", 1)
+    s._Dialog._setup = setup
+    a.root.destroy()
+    return out
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] in (["sheet"], ["lists"]):
         {"sheet": sheet, "lists": lists}[sys.argv[1]](sys.argv[2])

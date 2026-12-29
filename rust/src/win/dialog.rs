@@ -38,6 +38,46 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, Result, w};
 
+fn make_font(font: FieldFont, size: i32) -> HFONT {
+    load_own_fonts();
+    let face = match font {
+        FieldFont::Mono => w!("Consolas"),
+        FieldFont::Text(Ui::Material) => w!("Segoe UI"),
+        FieldFont::Text(Ui::Shadcn) => w!("Geist"),
+        FieldFont::Text(Ui::Neu) => w!("Poppins Light"),
+    };
+    // SAFETY: the name is a constant; the caller frees the font.
+    unsafe {
+        CreateFontW(
+            -size, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+            CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE.0 as u32, face,
+        )
+    }
+}
+
+/// Of a line in this font.
+fn height(font: HFONT) -> i32 {
+    let mut metrics = TEXTMETRICW::default();
+    // SAFETY: the screen's context gets its own font back before it is released.
+    unsafe {
+        let dc = GetDC(None);
+        let before = SelectObject(dc, font.into());
+        let _ = GetTextMetricsW(dc, &mut metrics);
+        SelectObject(dc, before);
+        ReleaseDC(None, dc);
+    }
+    metrics.tmHeight
+}
+
+/// How high Windows makes a line of text of this size; it can't be worked out from the font's numbers.
+pub fn line_height(font: FieldFont, size: i32) -> i32 {
+    let font = make_font(font, size);
+    let high = height(font);
+    // SAFETY: made above.
+    let _ = unsafe { DeleteObject(font.into()) };
+    high
+}
+
 pub struct DialogWindow {
     hwnd: HWND,
     shown: bool,
@@ -200,29 +240,13 @@ impl DialogWindow {
 
     /// Put the text field there, with a text in it.
     pub fn place_field(&mut self, f: &Field, text: &str) -> Result<()> {
-        load_own_fonts();
-        let face = match f.font {
-            FieldFont::Mono => w!("Consolas"),
-            FieldFont::Text(Ui::Material) => w!("Segoe UI"),
-            FieldFont::Text(Ui::Shadcn) => w!("Geist"),
-            FieldFont::Text(Ui::Neu) => w!("Poppins Light"),
-        };
         let [x0, y0, x1, y1] = f.area;
         let color = |[r, g, b]: Color| COLORREF(u32::from_le_bytes([r, g, b, 0]));
         // SAFETY: every pointer is to a live local; what is made here is freed in drop().
         unsafe {
-            let font = CreateFontW(
-                -f.font_size, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, FF_DONTCARE.0 as u32, face,
-            );
+            let font = make_font(f.font, f.font_size);
             // as high as a line of its text, in the middle
-            let mut metrics = TEXTMETRICW::default();
-            let dc = GetDC(Some(self.hwnd));
-            let before = SelectObject(dc, font.into());
-            let _ = GetTextMetricsW(dc, &mut metrics);
-            SelectObject(dc, before);
-            ReleaseDC(Some(self.hwnd), dc);
-            let high = metrics.tmHeight.min(y1 - y0);
+            let high = height(font).min(y1 - y0);
             let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
             let made = CreateWindowExW(
                 WINDOW_EX_STYLE(0), w!("EDIT"), None, style, x0, y0 + (y1 - y0 - high) / 2, x1 - x0, high,

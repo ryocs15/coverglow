@@ -7,8 +7,17 @@ use coverglow::dialog::alarm::{AlarmDialog, Spot};
 use coverglow::dialog::song::release_date;
 use coverglow::dialog::history::HistoryDialog;
 use coverglow::index::Index;
-use coverglow::dialog::Dialog as _;
-use serde_json::json;
+use serde_json::{Value, json};
+use coverglow::dialog::Dialog;
+use coverglow::dialog::connect::ConnectDialog;
+use coverglow::dialog::recap::RecapDialog;
+use coverglow::dialog::search::SearchDialog;
+use coverglow::dialog::song::{Known, SongDialog};
+use coverglow::draw::image::Rgb;
+use coverglow::job::Job;
+use coverglow::summary::year_data;
+use coverglow::web::{FoundSong, song_info};
+use std::sync::Arc;
 use coverglow::summary::Days;
 use coverglow::dialog::sheet::{PAD, Sheet, SheetEvent, Stop};
 use coverglow::dialog::{ButtonKind, ButtonState, Deed, Kit, Outcome};
@@ -105,6 +114,97 @@ fn nothing_overlaps_or_sticks_out() {
     let size = |ui| dialog(ui, Lang::En, "08:00").size;
     for (got, want) in [(size(Ui::Material), (493, 416)), (size(Ui::Shadcn), (524, 416)), (size(Ui::Neu), (531, 470))] {
         assert!(got.0.abs_diff(want.0) <= 12 && got.1.abs_diff(want.1) <= 4, "{got:?}, Python {want:?}");
+    }
+}
+
+/// A window of the part "dialogs", as it is there.
+fn window_of(f: &common::Fixture, c: &Value) -> Box<dyn Dialog> {
+    let (look, d) = (states::look(&c["look"]), &c["data"]);
+    let dpi = look.scale;
+    let mut w = states::widget();
+    w.set_look(look);
+    let cover = f.image::<3>(&c["cover"]);
+    w.set_cover(Some(cover.clone()));
+    let pal = scheme(&look, w.seed());
+    let days: Days = serde_json::from_value(c["days"].clone()).unwrap();
+    let none = Days::new();
+    let index = Index::new(&days, &none);
+    match c["kind"].as_str().unwrap() {
+        "connect" => Box::new(ConnectDialog::new(&look, pal, dpi, d["reauth"] == true)),
+        "search" => {
+            let mut s = SearchDialog::new(&look, pal, dpi, d["connected"] == true);
+            if d["connected"] == true {
+                let song = |(i, it): (usize, &Value)| {
+                    let small = c["small"].get(i % 4).map(|v| Arc::new(f.image::<3>(v)));
+                    let text = |k: &str| it[k].as_str().unwrap().to_string();
+                    (FoundSong { uri: text("uri"), name: text("name"), artist: text("artist"), secs: it["dur"].as_f64().unwrap(), cover: None }, small)
+                };
+                let songs = c["items"].as_array().unwrap().iter().enumerate().map(song).collect();
+                s.search_with(Job::start(move || Ok(songs)), 0.0);
+                while s.wake(0.0) != Outcome::Redraw {}
+            }
+            Box::new(s)
+        }
+        "song" => {
+            let heard = index.song("Golden Hour Drive", "The Paper Moons").unwrap().describe("", look.lang).trim().to_string();
+            let known = Known {
+                title: "Golden Hour Drive".into(),
+                artist: "The Paper Moons".into(),
+                album: "Coastline".into(),
+                id: None,
+                secs: 214.0,
+                liked: Some(true),
+                heard,
+            };
+            let info = song_info(&c["track"]).0;
+            let lookup = (d["loaded"] == true).then(|| Job::start(move || Ok((info, None))));
+            let mut s = SongDialog::new(&look, pal, dpi, known, Some(&cover), lookup, 0.0);
+            while s.due().is_some() {
+                s.wake(0.0);
+            }
+            Box::new(s)
+        }
+        "history" => {
+            let mut s = HistoryDialog::new(&look, pal, dpi, index, false, 0.0);
+            s.set_text(d["query"].as_str().unwrap().into());
+            s.wake(0.0);
+            Box::new(s)
+        }
+        _ => Box::new(RecapDialog::new(&look, pal, dpi, 2025, w.recap(2025, &year_data(&days, &none, 2025)))),
+    }
+}
+
+#[test]
+fn windows_are_as_large_as_python_s() {
+    let f = fixture("dialogs");
+    for c in &f.cases {
+        let ours = window_of(&f, c).draw();
+        let (w, h) = (c["out"]["w"].as_u64().unwrap() as usize, c["out"]["h"].as_u64().unwrap() as usize);
+        // Tk hints Poppins, so its lines are a little shorter; and its table doesn't grow with the display's scale
+        let (wide, high) = match c["name"].as_str().unwrap() {
+            "history neu" => (60, 180),
+            name if name.contains("neu") || name == "search" => (8, 2),
+            _ => (2, 2),
+        };
+        let (dw, dh) = (ours.w.abs_diff(w), ours.h.abs_diff(h));
+        assert!(dw <= wide && dh <= high, "{}: {}x{}, Python {w}x{h}", c["name"], ours.w, ours.h);
+    }
+}
+
+/// target/parity/dialog_….png: Python's window beside ours, for each window.
+#[test]
+#[ignore = "writes pictures to look at"]
+fn windows_beside_python() {
+    let f = fixture("dialogs");
+    let pairs: Vec<_> = f.cases.iter().map(|c| (c, f.image::<3>(&c["out"]), window_of(&f, c).draw().to_rgb())).collect();
+    for (c, python, ours) in &pairs {
+        println!("{:18} {}x{}, Python {}x{}", c["name"].as_str().unwrap(), ours.w, ours.h, python.w, python.h);
+        let (w, h) = (python.w + ours.w + 30, python.h.max(ours.h) + 20);
+        let mut img = Rgb::new(w, h, [92, 98, 110]);
+        img.paste(python, 10, 10);
+        img.paste(ours, python.w as i32 + 20, 10);
+        let name = c["name"].as_str().unwrap().replace(' ', "_");
+        coverglow::picture::write_png(std::path::Path::new(&format!("target/parity/dialog_{name}.png")), &img).unwrap();
     }
 }
 
@@ -354,6 +454,17 @@ fn a_sheets_button_counts_only_if_released_on_it() {
     press(&mut s, one);
     s.event(Event::LostMouse);
     assert_eq!(s.event(Event::Release { x: one.0, y: one.1 }), SheetEvent::Nothing);
+}
+
+#[test]
+fn lines_are_as_high_as_in_tk() {
+    let line = |ui, s, points| {
+        let look = Look { ui, light: false, accent: None, background: Background::Solid, scale: s, lang: Lang::En };
+        Kit::new(&look, s, scheme(&look, DEFAULT_SEED)).line((points, true))
+    };
+    for (s, points, want) in [(1.0, 9, [15, 16, 22]), (1.0, 10, [17, 17, 23]), (1.5, 10, [28, 27, 36]), (1.5, 15, [41, 41, 53]), (2.0, 16, [59, 58, 76])] {
+        assert_eq!([Ui::Material, Ui::Shadcn, Ui::Neu].map(|ui| line(ui, s, points)), want, "{points} pt at {s}");
+    }
 }
 
 #[test]

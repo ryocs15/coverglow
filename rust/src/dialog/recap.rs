@@ -13,6 +13,8 @@ use std::rc::Rc;
 
 /// The picture is shown at most this high, so that it fits on the screen.
 const MAX_H: usize = 720;
+/// Around the picture.
+const RIM: i32 = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Spot {
@@ -52,10 +54,10 @@ impl RecapDialog {
     fn lay_out(&mut self) {
         let [copy, save] = ["wr_copy", "wr_save"].map(|k| t_in(self.lang, k, &[]));
         self.sheet.clear();
-        self.sheet.picture(PAD, self.shown.clone());
+        self.sheet.picture((PAD.0 + RIM, PAD.1 + RIM), self.shown.clone());
         let buttons = [(&copy[..], (ButtonKind::Filled, false), Spot::Copy), (&save, (ButtonKind::Tonal, false), Spot::Save)];
-        let y = PAD.1 + self.shown.h as i32 + 12;
-        self.sheet.footer(&mut self.kit, y, self.shown.w as i32, (&self.status, None), 8, &buttons);
+        let y = PAD.1 + self.shown.h as i32 + 2 * RIM + 12;
+        self.sheet.footer(&mut self.kit, y, self.shown.w as i32 + 2 * RIM, (&self.status, None), 8, &buttons);
     }
 
     pub fn tell(&mut self, status: String) {

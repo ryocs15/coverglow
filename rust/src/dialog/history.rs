@@ -21,6 +21,8 @@ enum Spot {
 }
 
 const FIELD: f64 = 740.0;
+/// Its rows stand this much further in than its heading.
+const INDENT: f64 = 14.0;
 /// Rows in view.
 const ROWS: usize = 14;
 /// The first column takes what the window has left.
@@ -284,9 +286,9 @@ impl HistoryDialog {
         let [x0, y0, x1, _] = t.area;
         let mut widths = COLUMNS.map(|w| kit.px(w));
         widths[0] = x1 - x0 - widths[1..].iter().sum::<i32>();
-        let write = |kit: &mut Kit, img: &mut Rgba, column: usize, middle: f64, what: &str, font, color| {
-            let left = x0 + widths[..column].iter().sum::<i32>();
-            let (w, pad) = (widths[column], if column == 0 { kit.px(6.0) } else { kit.px(4.0) });
+        let write = |kit: &mut Kit, img: &mut Rgba, column: usize, indent: i32, middle: f64, what: &str, font, color| {
+            let left = x0 + widths[..column].iter().sum::<i32>() + indent;
+            let (w, pad) = (widths[column] - indent, if column == 0 { kit.px(6.0) } else { kit.px(4.0) });
             let what = fit_text(what, kit.font(font), (w - 2 * pad) as f64);
             let (x, anchor) = match column {
                 0 => ((left + pad) as f64, Anchor::LM),
@@ -301,7 +303,7 @@ impl HistoryDialog {
         let names = ["hs_song", "hs_time", "hs_plays", "hs_days", "hs_first", "hs_last"].map(|k| t_in(self.lang, k, &[]));
         for (i, name) in names.iter().enumerate() {
             let name = if i == 0 { format!("{name} / {}", t_in(self.lang, "hs_artist", &[])) } else { name.clone() };
-            write(kit, img, i, y0 as f64 - high as f64 / 2.0, &name, (9, true), dim);
+            write(kit, img, i, 0, y0 as f64 - high as f64 / 2.0, &name, (9, true), dim);
         }
         for (n, (i, row)) in t.rows.iter().enumerate().skip(t.top).take(ROWS).enumerate() {
             let y = y0 + n as i32 * t.row_h;
@@ -311,7 +313,8 @@ impl HistoryDialog {
             }
             let color = if is_chosen { on } else if row.is_artist { accent } else { text };
             for (column, cell) in row.cells.iter().enumerate() {
-                write(kit, img, column, y as f64 + t.row_h as f64 / 2.0, cell, (10, row.is_artist), color);
+                let indent = if column == 0 { kit.px(INDENT) } else { 0 };
+                write(kit, img, column, indent, y as f64 + t.row_h as f64 / 2.0, cell, (10, row.is_artist), color);
             }
         }
         if let Some((top, high)) = t.thumb() {
@@ -336,7 +339,7 @@ impl HistoryDialog {
             let sec = all.get(&year.to_string()).copied().unwrap_or(0.0);
             let x = 2.0 + i as f64 * wide;
             let (x0, x1, y0, y1) = (at(x + 2.0), at(x + wide - 2.0), at(44.0 - 40.0 * sec / most), at(44.0));
-            let bar = Rgba::new((x1 - x0).max(1) as usize, (y1 - y0) as usize, [accent[0], accent[1], accent[2], 255]);
+            let bar = Rgba::new((x1 - x0).max(1) as usize, (y1 - y0).max(1) as usize, [accent[0], accent[1], accent[2], 255]);
             img.paste(&bar, self.chart.0 + x0, self.chart.1 + y0);
             let (tx, ty) = (self.chart.0 as f64 + (x + wide / 2.0) * s, self.chart.1 as f64 + 52.0 * s);
             let label = format!("'{:02}", year % 100);
@@ -347,7 +350,7 @@ impl HistoryDialog {
 
 /// Height of the line with the columns' names.
 fn heading(kit: &mut Kit) -> i32 {
-    kit.line((9, true)) + 6
+    kit.line((9, true)) + 10
 }
 
 impl Dialog for HistoryDialog {

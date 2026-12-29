@@ -13,6 +13,7 @@ use crate::draw::painter::{Painter, Shape, Style, Ui};
 use crate::draw::text::{Anchor, FontDirs, TextFont, Weight};
 use crate::num::py_round;
 use crate::palette::{Palette, Rgb as Color, mix};
+use crate::win::dialog::line_height;
 use crate::win::window::Event;
 use std::collections::HashMap;
 use crate::widget::card::Card;
@@ -160,6 +161,7 @@ pub struct Kit {
     small: TextFont,
     dirs: FontDirs,
     fonts: HashMap<Type, TextFont>,
+    lines: HashMap<u32, i32>,
 }
 
 impl Kit {
@@ -173,7 +175,7 @@ impl Kit {
         let back = pal[if ui == Ui::Shadcn { "surface" } else { "surface_high" }];
         let line_ink = pal[if ui == Ui::Shadcn { "border" } else { "surface_highest" }];
         let (button, small) = (font(13.0), font(12.0));
-        Kit { ui, s, pal, back, line_ink, painter, button, small, dirs, fonts: HashMap::new() }
+        Kit { ui, s, pal, back, line_ink, painter, button, small, dirs, fonts: HashMap::new(), lines: HashMap::new() }
     }
 
     pub fn font(&mut self, font: Type) -> &mut TextFont {
@@ -183,11 +185,10 @@ impl Kit {
         self.fonts.entry(font).or_insert_with(new)
     }
 
-    /// Height of a line of text as Windows lays it out; Poppins gets more room than it says.
-    pub fn line(&mut self, font: Type) -> i32 {
-        let f = self.font(font);
-        let own = f.asc + f.desc;
-        if self.ui == Ui::Neu { own * 5 / 4 } else { own }
+    /// Height of a line of text as Windows lays it out.
+    pub fn line(&mut self, (points, _): Type) -> i32 {
+        let (ui, size) = (self.ui, self.px(points as f64 * 96.0 / 72.0));
+        *self.lines.entry(points).or_insert_with(|| line_height(FieldFont::Text(ui), size))
     }
 
     pub fn px(&self, v: f64) -> i32 {
