@@ -4,7 +4,8 @@ use coverglow::lang::{Lang, current, set_lang, t, t_in, table};
 fn string_tables_have_the_same_keys() {
     let mut tr: Vec<_> = table(Lang::Tr).keys().collect();
     let mut en: Vec<_> = table(Lang::En).keys().collect();
-    (tr.sort(), en.sort());
+    tr.sort();
+    en.sort();
     assert_eq!(tr, en);
     assert_eq!(tr.len(), 269);
 }
