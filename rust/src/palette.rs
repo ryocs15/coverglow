@@ -350,3 +350,8 @@ pub fn build_neu(light: bool, seed: Seed) -> Palette {
     .into_iter()
     .collect()
 }
+
+/// Seed of a fixed colour choice; None for "auto" (from the cover) and unknown names.
+pub fn accent(name: &str) -> Option<Seed> {
+    ACCENTS.iter().find(|(n, _)| *n == name).map(|(_, seed)| *seed)
+}

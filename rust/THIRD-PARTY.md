@@ -7,6 +7,11 @@ Used under the FreeType License: `vendor/freetype/FTL.TXT`.
 Portions of this software are copyright © 2026 The FreeType Project (www.freetype.org). All rights reserved.
 
 ## Pillow 13.0.0
+`src/draw` holds Rust versions of these parts of Pillow, written so that the pixels are equal:
+`_imagingft.c` (basic layout, rendering), `AlphaComposite.c`, `Paste.c`, `Blend.c`, `Chops.c`,
+`Resample.c` (8 bit), `BoxBlur.c`, `Draw.c` (ellipse, pie slice, rectangle, polygon, wide line),
+`Quant.c` (median cut), and `rounded_rectangle` / `line` of `ImageDraw.py`. Its license:
+
     The Python Imaging Library (PIL) is
     
         Copyright © 1997-2011 by Secret Labs AB

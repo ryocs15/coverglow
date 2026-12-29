@@ -153,7 +153,7 @@ fn median_cut(pixels: &[Color], n: usize) -> Vec<(Color, u32)> {
 /// nor very bright. (0, 0) for black and white covers.
 pub fn seed_from_image(img: &Rgb) -> Seed {
     let small = resize(img, 48, 48, Filter::Bicubic);
-    let pixels: Vec<Color> = small.data.chunks_exact(3).map(|p| [p[0], p[1], p[2]]).collect();
+    let pixels: Vec<Color> = small.data.as_chunks::<3>().0.to_vec();
     let mut best = ((0.0, 0.0), -1.0);
     for (color, count) in median_cut(&pixels, 10) {
         let (h, l, s) = rgb_to_hls(color.map(|v| v as f64 / 255.0));

@@ -13,3 +13,4 @@ pub mod lyrics;
 pub mod stats;
 pub mod import;
 pub mod draw;
+pub mod widget;

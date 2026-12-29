@@ -1,0 +1,276 @@
+//! The widget's picture. Everything is laid out in logical pixels (380 wide) and drawn at `scale`
+//! physical pixels each.
+
+mod normal;
+
+use crate::draw::image::{Rgb, Rgba};
+use crate::draw::painter::{Painter, Style, Ui};
+use crate::draw::quantize::seed_from_image;
+use crate::draw::text::{FontDirs, IconFont, TextFont, Weight};
+use crate::lang::Lang;
+use crate::num::py_round;
+use crate::palette::{self, DEFAULT_SEED, Palette, Rgb as Color, Seed};
+use std::collections::HashMap;
+
+pub const W: f64 = 380.0;
+/// Height of the card without the list below it.
+pub const MAIN_H: f64 = 268.0;
+/// Progress bar: from, to, middle.
+pub const BAR_X0: f64 = 24.0;
+pub const BAR_X1: f64 = W - 24.0;
+const BAR_CY: f64 = 160.0;
+/// The strip that is redrawn while a song plays.
+const STRIP_Y0: f64 = 144.0;
+const STRIP_Y1: f64 = 194.0;
+/// Length of a wave of the progress bar; its height is given with each frame.
+pub const LAM: f64 = 36.0;
+const CTRL_CY: f64 = 228.0;
+const CX: f64 = W / 2.0;
+
+/// Segoe Fluent Icons.
+mod icon {
+    pub const PLAY: char = '\u{F5B0}';
+    pub const PAUSE: char = '\u{E769}';
+    pub const PREV: char = '\u{E892}';
+    pub const NEXT: char = '\u{E893}';
+    pub const SHUFFLE: char = '\u{E8B1}';
+    pub const REPEAT: char = '\u{E8EE}';
+    pub const REPEAT_ONE: char = '\u{E8ED}';
+    pub const MUSIC: char = '\u{E8D6}';
+    pub const OPEN: char = '\u{E8A7}';
+    pub const INFO: char = '\u{E946}';
+    pub const VOLUME: char = '\u{E767}';
+    pub const MUTE: char = '\u{E74F}';
+    pub const HEART: char = '\u{EB51}';
+    pub const HEART_FULL: char = '\u{EB52}';
+}
+
+/// What a click hits.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hit {
+    Art,
+    Like,
+    /// The "Spotify is closed" chip.
+    Open,
+    Artist,
+    Album,
+    Seek,
+    Shuffle,
+    Repeat,
+    Prev,
+    Play,
+    Next,
+}
+
+/// A clickable area in logical pixels.
+#[derive(Clone, Copy, Debug)]
+pub struct HitBox {
+    pub hit: Hit,
+    pub x0: f64,
+    pub y0: f64,
+    pub x1: f64,
+    pub y1: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Song<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub album: &'a str,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Track<'a> {
+    Live(Song<'a>),
+    /// Spotify is closed: the last song played.
+    Offline(Song<'a>),
+    None,
+}
+
+/// Everything the picture depends on besides the look, the cover and the progress.
+#[derive(Clone, Copy, Debug)]
+pub struct View<'a> {
+    pub track: Track<'a>,
+    pub playing: bool,
+    pub shuffle: bool,
+    /// 0 off, 1 this song, 2 the list.
+    pub repeat: u8,
+    pub liked: bool,
+    /// Connected to Spotify, with permission to change likes.
+    pub can_like: bool,
+    pub hover: Option<Hit>,
+    pub pressed: Option<Hit>,
+    /// Percent; shown over the cover for a moment after a change.
+    pub volume: Option<u8>,
+    /// Minutes left on the sleep timer.
+    pub sleep_min: Option<u32>,
+    /// Corner radius of the play button: 28 playing, 16 paused, between while it changes.
+    pub play_r: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Background {
+    Solid,
+    /// Blurred wallpaper.
+    Glass,
+    /// Translucent.
+    Clear,
+}
+
+impl Background {
+    pub fn from_config(name: &str) -> Background {
+        match name {
+            "glass" => Background::Glass,
+            "clear" => Background::Clear,
+            _ => Background::Solid,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    pub ui: Ui,
+    pub light: bool,
+    /// None: the colour comes from the cover.
+    pub accent: Option<Seed>,
+    pub background: Background,
+    /// Physical pixels per logical pixel: display scaling times the chosen size.
+    pub scale: f64,
+    pub lang: Lang,
+}
+
+/// The progress strip.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Strip {
+    /// Played part, 0 to 1.
+    pub frac: f64,
+    /// Shown times in seconds.
+    pub shown: f64,
+    pub end: f64,
+    /// Height and position of the wave.
+    pub amp: f64,
+    pub phase: f64,
+    /// The mouse is on the bar or drags it.
+    pub active: bool,
+}
+
+/// The colours for a look and the colour taken from the cover.
+pub fn scheme(look: &Look, cover: Seed) -> Palette {
+    match look.ui {
+        Ui::Material => palette::build_scheme(look.accent.unwrap_or(cover), look.light),
+        // from the cover: the shadcn colour theme nearest to it
+        Ui::Shadcn if look.accent.is_none() => {
+            palette::build_shadcn(look.light, None, palette::pick_shadcn(cover))
+        }
+        Ui::Shadcn => palette::build_shadcn(look.light, look.accent, None),
+        Ui::Neu => palette::build_neu(look.light, cover),
+    }
+}
+
+struct Fonts {
+    status: TextFont,
+    title: TextFont,
+    artist: TextFont,
+    album: TextFont,
+    time: TextFont,
+}
+
+impl Fonts {
+    fn new(dirs: &FontDirs, look: &Look) -> Fonts {
+        let font = |weight, px| TextFont::new(dirs, look.ui, weight, px, look.scale);
+        Fonts {
+            status: font(Weight::Semibold, 11.0),
+            title: font(Weight::Semibold, 19.0),
+            artist: font(Weight::Regular, 14.0),
+            album: font(Weight::Regular, 12.0),
+            time: font(Weight::Regular, 12.0),
+        }
+    }
+}
+
+pub struct Widget {
+    look: Look,
+    dirs: FontDirs,
+    painter: Painter,
+    pal: Palette,
+    seed: Seed,
+    cover: Option<Rgb>,
+    /// The cover as shown: 120 logical pixels, round corners.
+    art: Option<Rgba>,
+    /// Blurred wallpaper behind the widget.
+    glass: Option<Rgb>,
+    fonts: Fonts,
+    icons: HashMap<u32, IconFont>,
+    /// Drawn waves by height (in quarters) and colour.
+    waves: HashMap<(i32, Color), Rgba>,
+}
+
+impl Widget {
+    pub fn new(look: Look, dirs: FontDirs) -> Widget {
+        let mut w = Widget {
+            look,
+            painter: Painter::new(Style::new(look.ui, look.scale)),
+            pal: Palette::new(),
+            seed: DEFAULT_SEED,
+            cover: None,
+            art: None,
+            glass: None,
+            fonts: Fonts::new(&dirs, &look),
+            icons: HashMap::new(),
+            waves: HashMap::new(),
+            dirs,
+        };
+        w.recolor();
+        w
+    }
+
+    pub fn set_look(&mut self, look: Look) {
+        if look == self.look {
+            return;
+        }
+        if (look.ui, look.scale) != (self.look.ui, self.look.scale) {
+            self.painter = Painter::new(Style::new(look.ui, look.scale));
+            self.fonts = Fonts::new(&self.dirs, &look);
+            self.icons.clear();
+            self.waves.clear();
+        }
+        self.look = look;
+        self.recolor();
+        self.fit_cover();
+    }
+
+    pub fn set_cover(&mut self, cover: Option<Rgb>) {
+        self.seed = cover.as_ref().map_or(DEFAULT_SEED, seed_from_image);
+        self.cover = cover;
+        self.recolor();
+        self.fit_cover();
+    }
+
+    /// The blurred wallpaper behind the widget, as large as the picture; None if there is none.
+    pub fn set_glass(&mut self, behind: Option<Rgb>) {
+        self.glass = behind;
+    }
+
+    /// Hue and saturation of the cover.
+    pub fn seed(&self) -> Seed {
+        self.seed
+    }
+
+    fn recolor(&mut self) {
+        self.pal = scheme(&self.look, self.seed);
+        if self.look.ui == Ui::Neu {
+            (self.painter.style.hi, self.painter.style.lo) = (self.pal["hi"], self.pal["lo"]);
+        }
+    }
+
+    fn fit_cover(&mut self) {
+        let s = self.look.scale;
+        let art = |c| self.painter.rounded_image(c, py_round(120.0 * s) as usize, 20.0 * s);
+        self.art = self.cover.as_ref().map(art);
+    }
+
+    /// Logical to physical pixels.
+    fn x(&self, v: f64) -> f64 {
+        v * self.look.scale
+    }
+}

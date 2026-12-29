@@ -331,7 +331,181 @@ def seed(px):
     return [{"src": px.add(c), "seed": s.seed_from_image(c)} for c in covers + [two, grey]]
 
 
+SONGS = {"plain": ("Golden Hour Drive", "The Paper Moons", "Coastline"),
+         "long": ("A Very Long Title That Never Ends (Remastered 2011) [feat. Somebody Else]",
+                  "An Artist With A Rather Long Name, And Friends", "The Complete Collection of Everything, Vol. 2"),
+         "japanese": ("夜明けのうた そして続く長い物語のはじまり", "星野", "朝の光"), "emoji": ("🔥 Fuego 🎵", "Şebnem", "Ünlü"),
+         "no album": ("Tidal Lines", "Nova Harbor", ""), "title only": ("Ad", "", ""), "unnamed": ("", "Somebody", "X")}
+VIEW = {"track": "live", "song": "plain", "playing": True, "shuffle": False, "repeat": 0, "liked": False,
+        "can_like": True, "hover": None, "pressed": None, "volume": None, "sleep": None, "play_r": 28.0, "cover": True}
+LOOK = {"ui": "material", "light": False, "accent": "auto", "bg": "solid", "scale": 1, "lang": "en"}
+STRIP = {"frac": 0.33, "shown": 70, "end": 214, "amp": 3.0, "phase": 0.0, "active": False}
+
+
+def widget_states():
+    """(name, look, view, strip) of every picture."""
+    views = {"playing": {}, "paused": {"playing": False, "play_r": 16.0}, "no track": {"track": "none", "playing": False},
+             "offline": {"track": "offline", "playing": False}, "no cover": {"cover": False}}
+    views |= {f"song {n}": {"song": n} for n in SONGS}
+    views |= {f"hover {h}": {"hover": h} for h in
+              ("art", "like", "artist", "album", "seek", "shuffle", "repeat", "prev", "play", "next")}
+    views |= {f"press {h}": {"hover": h, "pressed": h} for h in ("prev", "play", "next")}
+    views |= {f"offline hover {h}": {"track": "offline", "playing": False, "hover": h} for h in ("open", "art", "artist")}
+    views |= {f"volume {v}": {"volume": v, "hover": "art"} for v in (0, 45, 100)}
+    views |= {"sleep": {"sleep": 25}, "liked": {"liked": True}, "no likes": {"can_like": False},
+              "modes 1": {"shuffle": True, "repeat": 1}, "modes 2": {"shuffle": True, "repeat": 2, "hover": "repeat"},
+              "morphing": {"play_r": 21.3}}
+    strips = [{}, {"frac": 0.0, "shown": 0}, {"frac": 0.004, "shown": 0.9}, {"frac": 0.996, "shown": 213}, {"frac": 1.0, "shown": 214},
+              {"amp": 0.0}, {"amp": 1.1, "phase": 17.3}, {"active": True, "phase": 35.9}, {"frac": 0.5, "shown": 3661.9, "end": 7322},
+              {"frac": 0.0, "shown": 0, "end": 0}]
+    out, i = [], 0
+
+    def add(name, look, view):
+        nonlocal i
+        out.append((name, LOOK | look, VIEW | view, STRIP | strips[i % len(strips)]))
+        i += 1
+    for ui in ("material", "shadcn", "neu"):
+        for name, view in views.items():
+            add(f"{ui}: {name}", {"ui": ui}, view)
+        for light in (False, True):
+            for bg in ("solid", "glass", "clear"):
+                for scale in (1, 1.5):
+                    add(f"{ui}: light={light} {bg} x{scale}", {"ui": ui, "light": light, "bg": bg, "scale": scale},
+                        {"shuffle": True, "hover": "next"})
+                add(f"{ui}: light={light} {bg} pressed", {"ui": ui, "light": light, "bg": bg}, {"pressed": "prev", "repeat": 1})
+            for accent in ("blue", "mono"):
+                add(f"{ui}: light={light} {accent}", {"ui": ui, "light": light, "accent": accent}, {})
+            for scale in (0.6, 1.8):
+                add(f"{ui}: light={light} x{scale}", {"ui": ui, "light": light, "scale": scale}, {"song": "long"})
+        for name in ("playing", "offline", "no track", "sleep"):
+            add(f"{ui}: Turkish {name}", {"ui": ui, "lang": "tr"}, views[name])
+    return out
+
+
+def canvas(sc):
+    """A little larger than the card (the real one also has room for the largest size and the list)."""
+    return round((s.W + 8) * sc), round((s.MAIN_H + 8) * sc)
+
+
+class WidgetApp:
+    """The real App, drawing any state asked for."""
+
+    def __init__(self):
+        from types import SimpleNamespace
+        self.ns = SimpleNamespace
+        self.a = a = s.App()
+        a.cfg.save = lambda: None
+        a._save_stats = lambda: None
+        a.media.command = lambda *x, **k: None
+
+    def set(self, look, view, strip, cover, behind):
+        a, sc = self.a, look["scale"]
+        s.LANG = look["lang"]
+        a.cfg.update(theme="light" if look["light"] else "dark", accent=look["accent"], bg=look["bg"], ui=look["ui"],
+                     show_queue=False, scale=1.0)
+        a.dpi, a.light, a.mini = sc, look["light"], False
+        a.WMAX, a.HMAX = canvas(sc)
+        a._glass_bg = lambda: behind
+        a._apply_scale()
+        a._set_art(cover if view["cover"] else None)
+        title, artist, album = SONGS[view["song"]]
+        song = {"title": title, "artist": artist, "album": album, "shuffle": view["shuffle"], "repeat": view["repeat"]}
+        a.st = dict(song, ok=True) if view["track"] == "live" else {"ok": False}
+        a.last = song if view["track"] == "offline" else None
+        a.pending = None
+        a.web = self.ns(connected=True, has_library=view["can_like"], liked_state=lambda t: view["liked"], offline=False)
+        a._playing = lambda: view["playing"]
+        a._sleep_minutes = lambda: view["sleep"]
+        a._vol_shown = lambda: view["volume"]
+        a.hover, a.pressed, a.play_r = view["hover"], view["pressed"], view["play_r"]
+        a.drag_seek = None
+        self.strip_args = strip
+
+    def base(self):
+        return self.a._render_base(True, [], None)
+
+    def strip(self, base):
+        a, t = self.a, self.strip_args
+        a.base_strip = base.crop((0, a.sy0, a.WP, a.sy0 + a.sh))
+        a.amp, a.phase, hover = t["amp"], t["phase"], a.hover
+        a.hover = "seek" if t["active"] else None
+        out = a._render_strip(t["frac"], t["shown"], t["end"])
+        a.hover = hover
+        return out
+
+
+def wallpaper(rnd, w, h):
+    return abstract_cover(rnd, 260, 0).resize((w, h)).filter(ImageFilter.GaussianBlur(9))
+
+
+@part
+def widget(px):
+    """The normal widget: card with everything on it, and the progress strip."""
+    rnd, app, out = random.Random(8), WidgetApp(), []
+    covers = [abstract_cover(rnd, 300, 6) for _ in range(4)]
+    cover_at = [px.add(c) for c in covers]
+    behind = {}
+    for i, (name, look, view, strip) in enumerate(widget_states()):
+        sc = look["scale"]
+        size = canvas(sc)
+        if sc not in behind:
+            img = wallpaper(rnd, *size)
+            behind[sc] = img, px.add(img)
+        app.set(look, view, strip, covers[i % 4], behind[sc][0])
+        base, hits = app.base()
+        out.append({"name": name, "look": look, "view": view, "strip": strip, "song": SONGS[view["song"]],
+                    "cover": cover_at[i % 4], "behind": behind[sc][1], "size": size, "hits": hits, "strip_y": app.a.sy0,
+                    "seed": app.a.seed, "out": px.add(base), "out_strip": px.add(app.strip(base))})
+    app.a.root.destroy()
+    return out
+
+
+def sheet(folder):
+    """target/parity/sheet.png: Python, Rust and their difference (x16) for the states the example
+    'render' wrote to folder; and how long Python takes to draw them."""
+    with open(os.path.join(OUT, "widget.json"), encoding="utf-8") as f:
+        cases = json.load(f)
+    with open(os.path.join(OUT, "widget.bin"), "rb") as f:
+        data = f.read()
+
+    def stored(v, mode="RGBA"):
+        return Image.frombytes(mode, (v["w"], v["h"]), data[v["at"]:v["at"] + v["w"] * v["h"] * v["n"]])
+    app, times, rows, worst = WidgetApp(), [], [], 0
+    for name in sorted(os.listdir(folder), key=lambda n: int(n.split(".")[0])):
+        c = cases[int(name.split(".")[0])]
+        python = stored(c["out"])
+        python.paste(stored(c["out_strip"]), (0, c["strip_y"]))
+        with open(os.path.join(folder, name), "rb") as f:
+            rust = Image.frombytes("RGBA", python.size, f.read())
+        diff = ImageChops.difference(python, rust)
+        worst = max([worst] + [hi for _lo, hi in diff.getextrema()])
+        rows.append((python, rust, diff.convert("RGB").point(lambda v: min(255, v * 16))))
+        app.set(c["look"], c["view"], c["strip"], stored(c["cover"], "RGB"), stored(c["behind"], "RGB"))
+        for _ in range(12):
+            t0 = time.perf_counter()
+            base, _hits = app.base()
+            base.paste(app.strip(base), (0, app.a.sy0))
+            times.append(time.perf_counter() - t0)
+    app.a.root.destroy()
+    w, h = rows[0][0].size
+    out = Image.new("RGB", (3 * (w + 12) + 12, len(rows) * (h + 6) + 40), (92, 98, 110))
+    d, font = ImageDraw.Draw(out), ImageFont.truetype("segoeui.ttf", 18)
+    for i, title in enumerate(("Python 1.4.1", "Rust", "Difference x16")):
+        d.text((14 + i * (w + 12), 8), title, font=font, fill="white")
+    for y, row in enumerate(rows):
+        for x, img in enumerate(row):
+            out.paste(img, (12 + x * (w + 12), 40 + y * (h + 6)), img if img.mode == "RGBA" else None)
+    path = os.path.join(ROOT, "rust", "target", "parity", "sheet.png")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    out.save(path)
+    print(f"Python: {sorted(times)[len(times) // 2] * 1000:.2f} ms for a full redraw (median)")
+    print(f"{len(rows)} states, largest difference {worst}: {path}")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["sheet"]:
+        sheet(sys.argv[2])
+        sys.exit()
     os.makedirs(OUT, exist_ok=True)
     for name in sys.argv[1:] or PARTS:
         t0, pixels = time.time(), Pixels()

@@ -289,7 +289,7 @@ fn polygon(m: &mut Mask, edges: &[Edge]) {
             xs.push(x);
         }
         xs.sort_by(f32::total_cmp);
-        for pair in xs.chunks_exact(2) {
+        for pair in xs.as_chunks::<2>().0 {
             // Pillow adds the half in single precision
             let from = pair[0].signum() as i32 * (pair[0].abs() + 0.5).floor() as i32;
             let to = pair[1].signum() as i32 * (pair[1].abs() - 0.5).ceil() as i32;
