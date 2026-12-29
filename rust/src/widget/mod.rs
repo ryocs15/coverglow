@@ -7,11 +7,13 @@ mod lyrics;
 mod mini;
 mod normal;
 mod share;
+mod stats;
 mod toast;
 
 pub use list::{Body, ListRow, ListView, Tab, Thumb};
 pub use lyrics::LyricsView;
 pub use mini::MINI_H;
+pub use stats::{StatsView, Top};
 pub use toast::{MESSAGE, Message, TOAST, TOAST_NEXT};
 
 use crate::draw::image::{Rgb, Rgba};
@@ -20,6 +22,7 @@ use crate::draw::quantize::seed_from_image;
 use crate::draw::text::{FontDirs, IconFont, TextFont, Weight};
 use crate::lang::Lang;
 use crate::num::py_round;
+use crate::summary::Period;
 use crate::palette::{self, DEFAULT_SEED, Palette, Rgb as Color, Seed};
 use std::collections::HashMap;
 
@@ -91,6 +94,15 @@ pub enum Hit {
     Earlier,
     InTime,
     Later,
+    // the Stats tab
+    Period(Period),
+    /// From an opened month to its year, from a year to all time.
+    PeriodUp,
+    Bar(usize),
+    Top(Top),
+    TopRow(usize),
+    /// The most played song on this day last year.
+    LastYear,
 }
 
 /// A clickable area in logical pixels.

@@ -1088,6 +1088,89 @@ def list_card(px):
     return out
 
 
+def stats_states():
+    """(name, look, what is chosen) of every picture of the Stats tab."""
+    st = {"period": "7", "top": "artists", "hover": None, "data": "both"}
+    kinds = {f"period {p}": {"period": p} for p in ("7", "30", "365", "all", "y2025", "y2024", "m2025-02", "m2026-02")}
+    kinds |= {f"{t} {p}": {"top": t, "period": p} for t in ("tracks", "hours") for p in ("7", "all")}
+    kinds |= {f"{d} {p} {t}": {"data": d, "period": p, "top": t} for d in ("none", "one") for p, t in
+              (("7", "artists"), ("all", "hours"), ("all", "tracks"), ("30", "artists"))}
+    kinds |= {f"hover {h}": {"hover": h} for h in ("sp_7", "sp_30", "sly", "sl_hours", "sl_artists", "sr0", "sr2", "sb3")}
+    kinds |= {f"hover {h} all": {"hover": h, "period": "all"} for h in ("sb0", "sb2", "sp_7")}
+    kinds |= {"hover sup": {"hover": "sup", "period": "y2025"}, "hover sup month": {"hover": "sup", "period": "m2025-02"}}
+    out = []
+
+    def add(name, look, state):
+        out.append((name, LOOK | look, st | state))
+    for name, state in kinds.items():
+        add(name, {}, state)
+    for ui in ("material", "shadcn", "neu"):
+        for light in (False, True):
+            look = {"ui": ui, "light": light}
+            for bg in ("solid", "glass", "clear"):
+                add(f"{ui} light={light} {bg}", look | {"bg": bg}, {"period": "365", "hover": "sb4"})
+            add(f"{ui} light={light} hours", look, {"top": "hours", "period": "y2025"})
+            for sc in (0.6, 1.5, 1.8):
+                add(f"{ui} light={light} x{sc}", look | {"scale": sc}, {"top": "tracks", "hover": "sr1"})
+                add(f"{ui} light={light} hours x{sc}", look | {"scale": sc}, {"top": "hours", "period": "30"})
+        for p in ("7", "30", "all", "y2025", "m2026-02"):
+            add(f"{ui} Turkish {p}", {"ui": ui, "lang": "tr"}, {"period": p, "top": "hours" if p == "30" else "artists"})
+    return out
+
+
+@part
+def stats_card(px):
+    """The Stats tab."""
+    from datetime import date, timedelta
+
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 3, 1)
+    s.date = Today
+    rnd = random.Random(23)
+
+    def day(scale):
+        names = ["Nova Harbor", "Çeşitli Sanatçılar ve Dostları Orkestrası", "東京", "A", "The Long Player Band"]
+        art = {a: float(rnd.randint(1, 50) * scale) for a in rnd.sample(names, 3)}
+        titles = ["Tidal Lines", "Şarkı", "A Very Long Title That Never Ends (Remastered 2011) [Live]", "夜明け"]
+        return {"sec": sum(art.values()), "plays": rnd.randint(0, 90), "artists": art,
+                "tracks": {f"{rnd.choice(titles)}\t{a}": v for a, v in art.items()},
+                "hours": {str(h): rnd.uniform(0, 3000) for h in rnd.sample(range(24), 5)}}
+    imported = {(date(2023, 6, 1) + timedelta(days=i)).isoformat(): day(90) for i in range(900)}
+    live = {(date(2026, 1, 1) + timedelta(days=i)).isoformat(): day(60) for i in range(60)}
+    one = {"2026-03-01": {"sec": 61.0, "plays": 1, "artists": {"A": 61.0}, "tracks": {"T\tA": 61.0}, "hours": {"13": 61.0}}}
+    data = {"both": (live, imported), "none": ({}, {}), "one": (one, {})}
+    app, out, behind = WidgetApp(), [], {}
+    a = app.a
+    cover = abstract_cover(rnd, 100, 4)
+    cover_at = px.add(cover)
+    for name, look, st in stats_states():
+        sc = look["scale"]
+        size = canvas(sc, True)
+        if sc not in behind:
+            img = wallpaper(rnd, *size)
+            behind[sc] = img, px.add(img)
+        app.set(look, VIEW, STRIP, cover, behind[sc][0], True)
+        a.cfg.update(show_queue=True, queue_collapsed=False, list_tab="stats", stats_period=st["period"], stats_list=st["top"])
+        lv, a.imported = data[st["data"]]
+        a.stats = {"days": lv}
+        a._sum_cache = a._imp_cache = (None,)
+        a._streak_cache = None
+        a.import_ver += 1
+        a._index_imported()
+        a.hover = st["hover"]
+        base, hits = a._render_base(True, [], None)
+        last_year = a._last_year_today() if st["period"] == "7" else None
+        sm = a._stats_summary()
+        box = (0, round(s.MAIN_H * sc), size[0], min(size[1], round((a.content_h + 6) * sc)))
+        out.append({"name": name, "look": look, "view": VIEW, "strip": STRIP, "song": SONGS["plain"], "cover": cover_at, "behind": behind[sc][1],
+                    "size": size, "hits": hits, "stats": st, "sum": sm, "last_year": last_year and last_year[0],
+                    "since": [a._since(n) for n, _ in sm["top_a"]], "height": a.content_h, "box": box, "out": px.add(base.crop(box))})
+    a.root.destroy()
+    return out
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["sheet"]:
         sheet(sys.argv[2])

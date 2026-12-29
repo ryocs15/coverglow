@@ -68,6 +68,7 @@ pub enum Body<'a> {
     /// Two lines and the button that logs in.
     Connect([String; 2]),
     Lyrics(LyricsView<'a>),
+    Stats(&'a StatsView),
 }
 
 pub struct ListRow<'a> {
@@ -94,6 +95,7 @@ impl ListView<'_> {
             Body::Rows { rows, offline, .. } => rows.len() as f64 * ROW + PAD + if *offline { 16.0 } else { 0.0 },
             Body::Text(_) => 64.0,
             Body::Connect(_) => 86.0,
+            Body::Stats(_) => stats::HEIGHT,
             Body::Lyrics(_) => self.rows.max(3) as f64 * ROW + PAD,
         }
     }
@@ -134,6 +136,7 @@ impl Widget {
                 self.text(&mut c.img, BODY, (22.0, top + 22.0), &text, soft, Anchor::LM);
             }
             Body::Connect(lines) => self.connect(c, lines, top, hover == Some(Hit::Connect)),
+            Body::Stats(stats) => self.stats(c, stats, top, hover),
             Body::Lyrics(lyrics) => self.lyrics(c, lyrics, (top, list.body_height()), hover),
         }
     }

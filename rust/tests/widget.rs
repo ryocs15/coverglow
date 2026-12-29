@@ -4,7 +4,8 @@ mod states;
 
 use common::Fixture;
 use coverglow::draw::image::{Image, Rgba};
-use coverglow::widget::{HitBox, Body, ListRow, ListView, LyricsView, Tab, Thumb, View, Widget};
+use coverglow::widget::{HitBox, Body, ListRow, ListView, Hit, LyricsView, StatsView, Tab, Thumb, Top, View, Widget};
+use coverglow::summary::{Bar, Period, Summary};
 use serde_json::{Value, json};
 use states::{hit, text, widget};
 use std::path::Path;
@@ -102,8 +103,11 @@ fn check_list(w: &mut Widget, f: &Fixture, c: &Value) -> Result<(), String> {
     let l = &c["list"];
     let thumbs: Vec<_> = c["covers"].as_array().unwrap().iter().map(|v| w.thumb(&f.image(v))).collect();
     let lines: Vec<_> = l["lines"].as_array().into_iter().flatten().map(|v| (v[0].as_f64(), text(&v[1]).to_string())).collect();
-    let list = list(l, &thumbs, &lines);
-    let view = View { list: Some(&list), hover: hit(&l["hover"]), ..states::view(c) };
+    compare_card(w, f, c, &list(l, &thumbs, &lines), hit(&l["hover"]))
+}
+
+fn compare_card(w: &mut Widget, f: &Fixture, c: &Value, list: &ListView, hover: Option<Hit>) -> Result<(), String> {
+    let view = View { list: Some(list), hover, ..states::view(c) };
     let (base, hits) = w.base(&view, states::size(c));
     if json!(w.height(view.list)) != json!(c["height"].as_f64()) {
         return Err(format!("height {} instead of {}", w.height(view.list), c["height"]));
@@ -114,7 +118,37 @@ fn check_list(w: &mut Widget, f: &Fixture, c: &Value) -> Result<(), String> {
         save(c, "list", &base);
         return Err(diff);
     }
-    same_hits(&hits, &c["hits"])
+    // these two open windows that come later
+    let later = |h: &Value| h[0] == "shist" || h[0] == "swrap";
+    let want: Vec<_> = c["hits"].as_array().unwrap().iter().filter(|h| !later(h)).cloned().collect();
+    same_hits(&hits, &want.into())
+}
+
+fn check_stats(w: &mut Widget, f: &Fixture, c: &Value) -> Result<(), String> {
+    states::prepare(w, f, c);
+    let (sum, st) = (&c["sum"], &c["stats"]);
+    fn get<T: serde::de::DeserializeOwned>(v: &Value) -> T {
+        serde_json::from_value(v.clone()).unwrap()
+    }
+    let period = |v: &Value| v.as_str().map(Period::from_config);
+    let bar = |b: &Value| Bar { label: get(&b[0]), seconds: get(&b[1]), opens: period(&b[2]), now: get(&b[3]) };
+    let stats = StatsView {
+        sum: Summary {
+            tiles: get(&sum["tiles"]),
+            top_artists: get(&sum["top_a"]),
+            top_tracks: get(&sum["top_t"]),
+            title: get(&sum["title"]),
+            up: period(&sum["up"]),
+            grid: get(&sum["grid"]),
+            bars: sum["bars"].as_array().unwrap().iter().map(bar).collect(),
+        },
+        period: period(&st["period"]).unwrap(),
+        top: Top::from_config(text(&st["top"])),
+        last_year: get(&c["last_year"]),
+        since: get(&c["since"]),
+    };
+    let list = ListView { tab: Tab::Stats, collapsed: false, rows: 3, body: Body::Stats(&stats) };
+    compare_card(w, f, c, &list, hit(&st["hover"]))
 }
 
 fn report(bad: Vec<String>, of: usize) {
@@ -134,6 +168,11 @@ fn mini_mode_matches_python() {
 #[test]
 fn the_list_matches_python() {
     all_match("list_card", check_list);
+}
+
+#[test]
+fn stats_match_python() {
+    all_match("stats_card", check_stats);
 }
 
 fn all_match(part: &str, check: fn(&mut Widget, &Fixture, &Value) -> Result<(), String>) {

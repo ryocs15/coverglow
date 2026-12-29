@@ -6,7 +6,8 @@ use coverglow::draw::painter::Ui;
 use coverglow::draw::text::FontDirs;
 use coverglow::lang::Lang;
 use coverglow::palette::accent;
-use coverglow::widget::{Background, Hit, Look, Song, Strip, Tab, Track, View, Widget};
+use coverglow::widget::{Background, Hit, Look, Song, Strip, Tab, Top, Track, View, Widget};
+use coverglow::summary::Period;
 use serde_json::{Value, json};
 
 pub fn text(v: &Value) -> &str {
@@ -31,13 +32,26 @@ pub fn hit(v: &Value) -> Option<Hit> {
         "lo-" => Hit::Earlier,
         "lo0" => Hit::InTime,
         "lo+" => Hit::Later,
+        "sup" => Hit::PeriodUp,
+        "sly" => Hit::LastYear,
         other => {
             if let Some(tab) = other.strip_prefix("tab_") {
                 return Some(Hit::Tab(Tab::from_config(tab)));
             }
+            if let Some(period) = other.strip_prefix("sp_") {
+                return Some(Hit::Period(Period::from_config(period)));
+            }
+            if let Some(top) = other.strip_prefix("sl_") {
+                return Some(Hit::Top(Top::from_config(top)));
+            }
             let n = other.trim_start_matches(char::is_alphabetic);
             let row = n.parse().unwrap_or_else(|_| panic!("{other}"));
-            if other.starts_with("ly") { Hit::Line(row) } else { Hit::Row(row) }
+            match other.trim_end_matches(|c: char| c.is_ascii_digit()) {
+                "ly" => Hit::Line(row),
+                "sb" => Hit::Bar(row),
+                "sr" => Hit::TopRow(row),
+                _ => Hit::Row(row),
+            }
         }
     })
 }
