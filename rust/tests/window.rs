@@ -164,6 +164,8 @@ fn the_window_works() {
     // SAFETY: our own window.
     unsafe { GetClientRect(dialog.hwnd(), &mut inner) }.unwrap();
     assert_eq!((inner.right, inner.bottom), (320, 200));
+    // SAFETY: as above.
+    assert_ne!(unsafe { GetClassLongPtrW(dialog.hwnd(), GCLP_HICONSM) }, 0, "the app's icon in the title bar");
     events(Duration::from_millis(50));
     // SAFETY: as above.
     let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(dialog.hwnd()), None, false) };

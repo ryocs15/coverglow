@@ -22,4 +22,7 @@ fn main() {
     embed_resource::compile_for("coverglow.rc", ["Coverglow"], embed_resource::NONE)
         .manifest_required()
         .expect("the Windows SDK's rc.exe is needed for the icon");
+    embed_resource::compile_for_tests("coverglow.rc", embed_resource::NONE)
+        .manifest_required()
+        .expect("the Windows SDK's rc.exe is needed for the icon");
 }
