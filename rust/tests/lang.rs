@@ -1,0 +1,28 @@
+use coverglow::lang::{Lang, current, set_lang, t, t_in, table};
+
+#[test]
+fn string_tables_have_the_same_keys() {
+    let mut tr: Vec<_> = table(Lang::Tr).keys().collect();
+    let mut en: Vec<_> = table(Lang::En).keys().collect();
+    (tr.sort(), en.sort());
+    assert_eq!(tr, en);
+    assert_eq!(tr.len(), 269);
+}
+
+#[test]
+fn missing_key_falls_back() {
+    assert_eq!(t_in(Lang::En, "no_such_key", &[]), "no_such_key");
+}
+
+#[test]
+fn values_are_filled_in_once() {
+    assert_eq!(t_in(Lang::Tr, "sleep_status", &[("m", "5")]), " · ☾ 5 DK");
+    // a value that looks like a placeholder (a song title may) stays as it is
+    assert_eq!(t_in(Lang::En, "dur_hm", &[("h", "{m}"), ("m", "7")]).matches("{m}").count(), 1);
+}
+
+#[test]
+fn the_chosen_language_is_used() {
+    set_lang(Lang::En);
+    assert!(current() == Lang::En && t("dlg_close", &[]) == "Close");
+}

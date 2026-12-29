@@ -4,3 +4,7 @@ pub mod log;
 pub mod paths;
 pub mod config;
 pub mod store;
+pub mod fmt;
+pub mod lang;
+pub mod timing;
+pub mod update;
