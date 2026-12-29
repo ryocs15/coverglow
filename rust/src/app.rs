@@ -386,7 +386,7 @@ impl<D: Desktop> App<D> {
 
     /// Width and height of the card on the screen.
     fn card(&self) -> (i32, i32) {
-        (py_round(W * self.scale()) as i32, py_round(self.widget.height() * self.scale()) as i32)
+        (py_round(W * self.scale()) as i32, py_round(self.widget.height(None) * self.scale()) as i32)
     }
 
     /// Put the window at its saved place, or at first to the top right; where it can be reached.
@@ -792,6 +792,7 @@ impl<D: Desktop> App<D> {
                 self.widget.set_glass(behind);
             }
             let view = View {
+                list: None,
                 track,
                 playing,
                 shuffle,
@@ -1019,7 +1020,7 @@ impl<D: Desktop> App<D> {
             // off, the list, this song
             Hit::Repeat => self.d.send(Command::Repeat([2, 0, 1][st.repeat.min(2) as usize])),
             Hit::Artist | Hit::Album => self.open_page(hit),
-            Hit::Like | Hit::Seek => {}
+            _ => {}
         }
     }
 

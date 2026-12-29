@@ -2,11 +2,15 @@
 //! physical pixels each.
 
 pub(crate) mod card;
+mod list;
+mod lyrics;
 mod mini;
 mod normal;
 mod share;
 mod toast;
 
+pub use list::{Body, ListRow, ListView, Tab, Thumb};
+pub use lyrics::LyricsView;
 pub use mini::MINI_H;
 pub use toast::{MESSAGE, Message, TOAST, TOAST_NEXT};
 
@@ -30,7 +34,7 @@ const BAR_CY: f64 = 160.0;
 const STRIP_Y0: f64 = 144.0;
 const STRIP_Y1: f64 = 194.0;
 /// Height with the list at its longest: the window is made this large once.
-pub const TOTAL_H: f64 = MAIN_H + 8.0 + 52.0 + 5.0 * 56.0 + 10.0;
+pub const TOTAL_H: f64 = MAIN_H + list::GAP + list::HEAD + 5.0 * list::ROW + list::PAD;
 /// Corner radius of the card.
 pub const CARD_R: f64 = 28.0;
 /// Length of a wave of the progress bar; its height is given with each frame.
@@ -54,6 +58,9 @@ mod icon {
     pub const MUTE: char = '\u{E74F}';
     pub const HEART: char = '\u{EB51}';
     pub const HEART_FULL: char = '\u{EB52}';
+    pub const DOWN: char = '\u{E70D}';
+    pub const UP: char = '\u{E70E}';
+    pub const CALENDAR: char = '\u{E787}';
 }
 
 /// What a click hits.
@@ -71,6 +78,19 @@ pub enum Hit {
     Prev,
     Play,
     Next,
+    // the list below
+    Tab(Tab),
+    Collapse,
+    /// The button that logs in to Spotify.
+    Connect,
+    /// A row of the list, from the top.
+    Row(usize),
+    /// A line of the lyrics.
+    Line(usize),
+    /// Timing of the lyrics.
+    Earlier,
+    InTime,
+    Later,
 }
 
 /// A clickable area in logical pixels.
@@ -99,7 +119,7 @@ pub enum Track<'a> {
 }
 
 /// Everything the picture depends on besides the look, the cover and the progress.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct View<'a> {
     pub track: Track<'a>,
     pub playing: bool,
@@ -117,6 +137,8 @@ pub struct View<'a> {
     pub sleep_min: Option<u32>,
     /// Corner radius of the play button: 28 playing, 16 paused, between while it changes.
     pub play_r: f64,
+    /// The card below; None: switched off.
+    pub list: Option<&'a ListView<'a>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -186,7 +208,12 @@ struct Fonts {
     time: TextFont,
     mini_title: TextFont,
     button: TextFont,
+    body: TextFont,
+    tiny: TextFont,
 }
+
+/// Chooses a font, for Widget::text.
+type Pick = fn(&mut Fonts) -> &mut TextFont;
 
 impl Fonts {
     fn new(dirs: &FontDirs, look: &Look) -> Fonts {
@@ -199,6 +226,8 @@ impl Fonts {
             time: font(Weight::Regular, 12.0),
             mini_title: font(Weight::Semibold, 15.0),
             button: font(Weight::Semibold, 13.0),
+            body: font(Weight::Regular, 13.0),
+            tiny: font(Weight::Regular, 10.0),
         }
     }
 }
@@ -267,9 +296,19 @@ impl Widget {
         }
     }
 
-    /// Height of the card in logical pixels.
-    pub fn height(&self) -> f64 {
-        if self.mini { MINI_H } else { MAIN_H }
+    /// Height of everything shown, in logical pixels.
+    pub fn height(&self, list: Option<&ListView>) -> f64 {
+        match list {
+            _ if self.mini => MINI_H,
+            Some(list) => list.bottom(),
+            None => MAIN_H,
+        }
+    }
+
+    /// A cover as shown in a row of the list.
+    pub fn thumb(&mut self, cover: &Rgb) -> Rgba {
+        let s = self.look.scale;
+        self.painter.rounded_image(cover, py_round(40.0 * s) as usize, 10.0 * s)
     }
 
     pub fn set_cover(&mut self, cover: Option<Rgb>) {

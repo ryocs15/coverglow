@@ -382,9 +382,10 @@ def widget_states():
     return out
 
 
-def canvas(sc):
-    """A little larger than the card (the real one also has room for the largest size and the list)."""
-    return round((s.W + 8) * sc), round((s.MAIN_H + 8) * sc)
+def canvas(sc, with_list=False):
+    """A little larger than the card (the real one also has room for the largest size)."""
+    high = s.TOTAL_H if with_list else s.MAIN_H
+    return round((s.W + 8) * sc), round((high + 8) * sc)
 
 
 class WidgetApp:
@@ -398,13 +399,13 @@ class WidgetApp:
         a._save_stats = lambda: None
         a.media.command = lambda *x, **k: None
 
-    def set(self, look, view, strip, cover, behind):
+    def set(self, look, view, strip, cover, behind, with_list=False):
         a, sc = self.a, look["scale"]
         s.LANG = look["lang"]
         a.cfg.update(theme="light" if look["light"] else "dark", accent=look["accent"], bg=look["bg"], ui=look["ui"],
                      show_queue=False, scale=1.0)
         a.dpi, a.light, a.mini, a.marq = sc, look["light"], look.get("mini", False), None
-        a.WMAX, a.HMAX = canvas(sc)
+        a.WMAX, a.HMAX = canvas(sc, with_list)
         a._glass_bg = lambda: behind
         a._apply_scale()
         a._set_art(cover if view["cover"] else None)
@@ -963,6 +964,127 @@ def share(px):
             out.append({"look": look, "song": SONGS[song], "cover": cover_at if with_cover else None, "out": px.add(shown.pop())})
     s.copy_image_to_clipboard, os.environ["USERPROFILE"] = real, home
     a.root.destroy()
+    return out
+
+
+LINES = [(1.0, "Bir yağmur başlar"), (4.5, "Rain on the window, and the long road home goes on and on and on"), (9.0, ""),
+         (12.0, "夜明けのうた"), (15.0, "I hear the tide 🌊"), (20.5, "So hold the line"), (30.0, "Sonra güneş doğar"), (44.0, "The end")]
+ROWS = [("Tidal Lines", "Nova Harbor", 214, 0), ("Şarkıların Sonuna Kadar Uzanan Çok Uzun Bir Ad", "Çeşitli Sanatçılar, İnci & Gökçe", 3725, 1),
+        ("夜明けのうた そして続く長い物語のはじまり", "星野", 61, None), ("🔥 Fuego", "", 0, 2), ("Ad", "A", 9, "cal")]
+
+
+def list_states():
+    """(name, look, list) of every picture; list: what the card below shows."""
+    ls = {"tab": "queue", "collapsed": False, "rows": 3, "kind": "rows", "n": 3, "hover": None}
+    kinds = {"queue": {}, "recent": {"tab": "recent"}, "lists": {"tab": "lists"}, "recent, 5": {"tab": "recent", "rows": 5, "n": 5}}
+    kinds |= {f"{n} of 5": {"rows": 5, "n": n} for n in (1, 2, 5)}
+    kinds |= {f"hover tab {t}": {"hover": f"tab_{t}"} for t in ("queue", "recent", "lists", "lyrics", "stats")}
+    kinds |= {"hover row": {"hover": "q1"}, "hover last": {"tab": "recent", "rows": 5, "n": 5, "hover": "h4"},
+              "hover collapse": {"hover": "qcollapse"}, "hover playlist": {"tab": "lists", "hover": "pl0"}}
+    kinds |= {f"collapsed {t}": {"tab": t, "collapsed": True} for t in ("queue", "lyrics", "stats")}
+    kinds |= {f"text {k}": {"kind": "text", "text": k} for k in ("loading", "queue_empty", "offline", "recent_empty", "pl_err", "pl_empty")}
+    kinds |= {"connect": {"kind": "connect"}, "connect hover": {"kind": "connect", "hover": "connect"},
+              "connect lists": {"kind": "connect", "tab": "lists"}, "again": {"kind": "connect", "tab": "lists", "again": True}}
+    kinds |= {"saved queue": {"note": True}, "saved lists": {"note": True, "tab": "lists", "n": 2}}
+    kinds |= {f"scroll {at} of {n}": {"tab": "recent", "rows": r, "n": r, "scroll": [at, n]}
+              for at, n, r in ((0, 5, 3), (1, 5, 3), (2, 5, 3), (10, 50, 5), (45, 50, 5), (0, 3, 3))}
+    ly = {"tab": "lyrics", "kind": "lyrics", "synced": True, "lines": 8, "cur": 3, "off": 0, "msg": None}
+    kinds |= {f"line {c}": ly | {"cur": c, "rows": r} for c, r in ((-1, 3), (0, 3), (2, 4), (3, 5), (7, 3), (7, 5))}
+    kinds |= {"plain": ly | {"synced": False, "cur": -1}, "plain, 5": ly | {"synced": False, "cur": -1, "rows": 5},
+              "short": ly | {"lines": 2, "cur": 1}, "one row": ly | {"rows": 1}, "no lines": ly | {"lines": 0, "cur": -1}}
+    kinds |= {f"timing {o}": ly | {"off": o} for o in (0.25, -1.5, 1, 30, -30)}
+    kinds |= {f"hover {h}": ly | {"hover": h} for h in ("ly2", "ly3", "lo-", "lo0", "lo+")}
+    kinds |= {f"lyrics {m}": ly | {"msg": m} for m in ("ly_loading", "ly_none", "ly_instr", "ly_err", "offline", "waiting_title")}
+    out = []
+
+    def add(name, look, lst):
+        out.append((name, LOOK | look, ls | lst))
+    for name, lst in kinds.items():
+        add(name, {}, lst)
+    for ui in ("material", "shadcn", "neu"):
+        for light in (False, True):
+            look = {"ui": ui, "light": light}
+            for bg in ("solid", "glass", "clear"):
+                add(f"{ui} light={light} {bg}", look | {"bg": bg}, {"hover": "q1", "tab": "queue"})
+            add(f"{ui} light={light} lyrics", look, ly | {"hover": "ly3"})
+            add(f"{ui} light={light} connect", look, {"kind": "connect"})
+            for sc in (0.6, 1.5, 1.8):
+                add(f"{ui} light={light} x{sc}", look | {"scale": sc}, {"tab": "recent", "rows": 5, "n": 5, "scroll": [3, 9]})
+                add(f"{ui} light={light} lyrics x{sc}", look | {"scale": sc}, ly | {"off": 0.25, "rows": 4})
+        for name in ("queue", "lists", "connect", "again", "text pl_err", "saved queue", "plain", "timing 0.25", "timing 0", "lyrics ly_err"):
+            add(f"{ui} Turkish {name}", {"ui": ui, "lang": "tr"}, kinds.get(name, ly))
+    return out
+
+
+def show_list(app, lst, covers):
+    """Give the App the data that makes it draw this list; returns the texts as the Rust view gets them."""
+    a, kind, T = app.a, lst["kind"], s.T
+    a.cfg.update(show_queue=True, queue_collapsed=lst["collapsed"], queue_rows=lst["rows"], list_tab=lst["tab"])
+    a.qthumbs, a.hover = {}, lst["hover"]
+    a.hist_off, total = lst.get("scroll") or (0, 0)
+    a._scroll_total = lambda: total
+    rows = [r for r in ROWS if lst["tab"] == "recent" or r[3] != "cal"]
+    rows = [(rows * 2)[i] for i in range(lst["n"])]
+    out, queue, connected, qerr = {}, [], True, None
+    a.web = app.ns(connected=True, has_library=True, liked_state=lambda t: False, offline=bool(lst.get("note")), net_down=False,
+                   has_playlists=not lst.get("again"), playlists=[], playlists_err=False, thumbs=dict(enumerate(covers, 1)))
+    url = lambda th: th + 1 if isinstance(th, int) else None  # noqa: E731
+    if kind == "rows" and lst["tab"] == "queue":
+        queue = [{"name": n, "sub": sub, "url": url(th), "dur": dur} for n, sub, dur, th in rows]
+        right = [s.fmt_time(r[2]) if r[2] else "" for r in rows]
+    elif kind == "rows" and lst["tab"] == "lists":
+        ps = [{"name": n, "sub": sub, "url": url(th), "n": dur or None} for n, sub, dur, th in rows]
+        a._list_rows = lambda n: ps
+        right = [T("pl_n", n=p["n"]) if p["n"] else "" for p in ps]
+    elif kind == "rows":
+        right = [f"{r[2]} min" if r[2] else "" for r in rows]
+        thumb = lambda th: a._queue_thumb(url(th)) if isinstance(th, int) else th  # noqa: E731
+        a._recent_rows = lambda n: [{"title": r[0], "sub": r[1], "thumb": thumb(r[3]), "right": t} for r, t in zip(rows, right)]
+    if kind == "rows":
+        out["items"] = [[r[0], r[1], t, r[3]] for r, t in zip(rows, right)]
+    elif kind == "text":
+        qerr = (lst["text"], {})
+        out["text"] = T(lst["text"])
+    elif kind == "connect":
+        connected = bool(lst.get("again"))
+        a.web.has_playlists = False
+        keys = ("pl_need1", "pl_re2" if connected else "connect_line2") if lst["tab"] == "lists" else ("connect_line1", "connect_line2")
+        out["text"] = [T(k) for k in keys]
+    else:
+        lines = [(t if lst["synced"] else None, text) for t, text in LINES[:lst["lines"]]]
+        msg = lst["msg"]
+        state = {"ly_loading": "loading", "ly_none": "none", "ly_instr": "instr", "ly_err": "err", "offline": "offline"}.get(msg, "ok")
+        if msg == "waiting_title":
+            a.st, a.last = {"ok": False}, None
+        a.lyrics = app.ns(state=state, synced=lst["synced"], lines=lambda: lines, key=("t", "a"))
+        a._lyric_index = lambda: lst["cur"]
+        a.cfg["lyrics_off"] = {"t\ta": lst["off"]}
+        out |= {"lines": lines, "message": T(msg) if msg else None}
+    return out, (connected, queue, qerr)
+
+
+@part
+def list_card(px):
+    """The card below the widget: queue, recent, playlists, lyrics."""
+    rnd, app, out, behind = random.Random(21), WidgetApp(), [], {}
+    covers = [abstract_cover(rnd, 100, 4) for _ in range(3)]
+    cover_at = [px.add(c) for c in covers]
+    for name, look, lst in list_states():
+        sc = look["scale"]
+        size = canvas(sc, True)
+        if sc not in behind:
+            img = wallpaper(rnd, *size)
+            behind[sc] = img, px.add(img)
+        app.set(look, VIEW, STRIP, covers[0], behind[sc][0], True)
+        view, args = show_list(app, lst, covers)
+        base, hits = app.a._render_base(*args)
+        # what is above the list is compared in part "widget"
+        box = (0, round(s.MAIN_H * sc), size[0], min(size[1], round((app.a.content_h + 6) * sc)))
+        out.append({"name": name, "look": look, "view": VIEW if app.a.st["ok"] else VIEW | {"track": "none"},
+                    "strip": STRIP, "song": SONGS["plain"], "cover": cover_at[0], "covers": cover_at,
+                    "behind": behind[sc][1], "size": size, "hits": hits, "list": lst | view, "height": app.a.content_h, "box": box,
+                    "out": px.add(base.crop(box))})
+    app.a.root.destroy()
     return out
 
 

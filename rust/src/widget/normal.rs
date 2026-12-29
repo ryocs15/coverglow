@@ -49,6 +49,9 @@ impl Widget {
         self.texts(&mut c, view);
         c.hit(Hit::Seek, BAR_X0 - 8.0, 146.0, BAR_X1 + 8.0, 174.0);
         self.controls(&mut c, view);
+        if let Some(list) = view.list {
+            self.list(&mut c, list, view.hover);
+        }
         (c.img, c.hits)
     }
 
@@ -59,6 +62,12 @@ impl Widget {
 
     pub(super) fn circle(&self, cx: f64, cy: f64, r: f64) -> Shape {
         Shape::circle(self.x(cx - r), self.x(cy - r), self.x(cx + r), self.x(cy + r))
+    }
+
+    /// Text at a place given in logical pixels.
+    pub(super) fn text(&mut self, img: &mut Rgba, font: Pick, (x, y): (f64, f64), text: &str, color: Color, anchor: Anchor) {
+        let (x, y) = (self.x(x), self.x(y));
+        font(&mut self.fonts).draw(img, x, y, text, opaque(color), anchor);
     }
 
     pub(super) fn icon(&mut self, img: &mut Rgba, cx: f64, cy: f64, icon: char, px: u32, color: Color) {

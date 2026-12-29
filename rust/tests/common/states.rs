@@ -6,7 +6,7 @@ use coverglow::draw::painter::Ui;
 use coverglow::draw::text::FontDirs;
 use coverglow::lang::Lang;
 use coverglow::palette::accent;
-use coverglow::widget::{Background, Hit, Look, Song, Strip, Track, View, Widget};
+use coverglow::widget::{Background, Hit, Look, Song, Strip, Tab, Track, View, Widget};
 use serde_json::{Value, json};
 
 pub fn text(v: &Value) -> &str {
@@ -26,7 +26,19 @@ pub fn hit(v: &Value) -> Option<Hit> {
         "prev" => Hit::Prev,
         "play" => Hit::Play,
         "next" => Hit::Next,
-        other => panic!("{other}"),
+        "qcollapse" => Hit::Collapse,
+        "connect" => Hit::Connect,
+        "lo-" => Hit::Earlier,
+        "lo0" => Hit::InTime,
+        "lo+" => Hit::Later,
+        other => {
+            if let Some(tab) = other.strip_prefix("tab_") {
+                return Some(Hit::Tab(Tab::from_config(tab)));
+            }
+            let n = other.trim_start_matches(char::is_alphabetic);
+            let row = n.parse().unwrap_or_else(|_| panic!("{other}"));
+            if other.starts_with("ly") { Hit::Line(row) } else { Hit::Row(row) }
+        }
     })
 }
 
@@ -78,6 +90,7 @@ pub fn view(c: &Value) -> View<'_> {
         volume: v["volume"].as_u64().map(|v| v as u8),
         sleep_min: v["sleep"].as_u64().map(|v| v as u32),
         play_r: v["play_r"].as_f64().unwrap(),
+        list: None,
     }
 }
 

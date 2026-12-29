@@ -3,8 +3,8 @@ mod common;
 mod states;
 
 use common::Fixture;
-use coverglow::draw::image::Image;
-use coverglow::widget::Widget;
+use coverglow::draw::image::{Image, Rgba};
+use coverglow::widget::{HitBox, Body, ListRow, ListView, LyricsView, Tab, Thumb, View, Widget};
 use serde_json::{Value, json};
 use states::{hit, text, widget};
 use std::path::Path;
@@ -20,15 +20,7 @@ fn check(w: &mut Widget, f: &Fixture, c: &Value) -> Result<(), String> {
         save(c, "base", &base);
         return Err(format!("base: {diff}"));
     }
-    let want = c["hits"].as_array().unwrap();
-    let same = hits.len() == want.len()
-        && hits.iter().zip(want).all(|(h, w)| {
-            let near = |got: f64, i: usize| (got - w[i].as_f64().unwrap()).abs() < 1e-9;
-            hit(&w[0]) == Some(h.hit) && near(h.x0, 1) && near(h.y0, 2) && near(h.x1, 3) && near(h.y1, 4)
-        });
-    if !same {
-        return Err(format!("click areas {hits:?} instead of {want:?}"));
-    }
+    same_hits(&hits, &c["hits"])?;
     if json!(w.strip_y()) != c["strip_y"] {
         return Err(format!("strip at {}", w.strip_y()));
     }
@@ -63,21 +55,88 @@ fn save(c: &Value, part: &str, img: &Image<4>) {
     std::fs::write(dir.join(format!("{name} {part}.pam")), [head.as_bytes(), &img.data].concat()).unwrap();
 }
 
+/// Click areas as Python has them.
+fn same_hits(hits: &[HitBox], want: &Value) -> Result<(), String> {
+    let want = want.as_array().unwrap();
+    let same = hits.len() == want.len()
+        && hits.iter().zip(want).all(|(h, w)| {
+            let near = |got: f64, i: usize| (got - w[i].as_f64().unwrap()).abs() < 1e-9;
+            hit(&w[0]) == Some(h.hit) && near(h.x0, 1) && near(h.y0, 2) && near(h.x1, 3) && near(h.y1, 4)
+        });
+    if same { Ok(()) } else { Err(format!("click areas {hits:?} instead of {want:?}")) }
+}
+
+/// The list of a case.
+fn list<'a>(l: &'a Value, thumbs: &'a [Rgba], lines: &'a [(Option<f64>, String)]) -> ListView<'a> {
+    let texts = |v: &Value| v.as_str().map(String::from);
+    let body = match text(&l["kind"]) {
+        "rows" => Body::Rows {
+            rows: l["items"].as_array().unwrap().iter().map(|r| ListRow {
+                title: text(&r[0]),
+                sub: text(&r[1]),
+                right: text(&r[2]).into(),
+                thumb: match &r[3] {
+                    Value::Number(i) => Thumb::Cover(&thumbs[i.as_u64().unwrap() as usize]),
+                    Value::String(_) => Thumb::Calendar,
+                    _ => Thumb::Empty,
+                },
+            }).collect(),
+            offline: l["note"] == true,
+            scroll: l["scroll"].as_array().map(|s| (s[0].as_u64().unwrap() as usize, s[1].as_u64().unwrap() as usize)),
+        },
+        "text" => Body::Text(text(&l["text"]).into()),
+        "connect" => Body::Connect([0, 1].map(|i| text(&l["text"][i]).into())),
+        _ => Body::Lyrics(LyricsView {
+            message: texts(&l["message"]),
+            lines,
+            synced: l["synced"] == true,
+            current: l["cur"].as_u64().map(|i| i as usize),
+            offset: l["off"].as_f64().unwrap(),
+        }),
+    };
+    ListView { tab: Tab::from_config(text(&l["tab"])), collapsed: l["collapsed"] == true, rows: l["rows"].as_u64().unwrap() as usize, body }
+}
+
+fn check_list(w: &mut Widget, f: &Fixture, c: &Value) -> Result<(), String> {
+    states::prepare(w, f, c);
+    let l = &c["list"];
+    let thumbs: Vec<_> = c["covers"].as_array().unwrap().iter().map(|v| w.thumb(&f.image(v))).collect();
+    let lines: Vec<_> = l["lines"].as_array().into_iter().flatten().map(|v| (v[0].as_f64(), text(&v[1]).to_string())).collect();
+    let list = list(l, &thumbs, &lines);
+    let view = View { list: Some(&list), hover: hit(&l["hover"]), ..states::view(c) };
+    let (base, hits) = w.base(&view, states::size(c));
+    if json!(w.height(view.list)) != json!(c["height"].as_f64()) {
+        return Err(format!("height {} instead of {}", w.height(view.list), c["height"]));
+    }
+    let [x0, y0, x1, y1] = [0, 1, 2, 3].map(|i| c["box"][i].as_i64().unwrap() as i32);
+    let base = base.crop(x0, y0, x1, y1);
+    if let Some(diff) = f.diff(&base, &c["out"]) {
+        save(c, "list", &base);
+        return Err(diff);
+    }
+    same_hits(&hits, &c["hits"])
+}
+
 fn report(bad: Vec<String>, of: usize) {
     assert!(bad.is_empty(), "{} of {of}:\n{}", bad.len(), bad[..bad.len().min(15)].join("\n"));
 }
 
 #[test]
 fn the_widget_matches_python() {
-    all_match("widget");
+    all_match("widget", check);
 }
 
 #[test]
 fn mini_mode_matches_python() {
-    all_match("mini");
+    all_match("mini", check);
 }
 
-fn all_match(part: &str) {
+#[test]
+fn the_list_matches_python() {
+    all_match("list_card", check_list);
+}
+
+fn all_match(part: &str, check: fn(&mut Widget, &Fixture, &Value) -> Result<(), String>) {
     let f = common::fixture(part);
     let one = |c: &Value| check(&mut widget(), &f, c).err().map(|e| format!("{}: {e}", c["name"]));
     // a new widget opens every font again, so spread the states over a few threads
