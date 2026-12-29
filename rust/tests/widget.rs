@@ -116,6 +116,11 @@ fn compare_card(w: &mut Widget, f: &Fixture, c: &Value, list: &ListView, hover: 
     }
     let [x0, y0, x1, y1] = [0, 1, 2, 3].map(|i| c["box"][i].as_i64().unwrap() as i32);
     let base = base.crop(x0, y0, x1, y1);
+    if let Ok(dir) = std::env::var("COVERGLOW_SHEET") {
+        // for `golden_draw.py lists`
+        let part = if matches!(list.body, Body::Stats(_)) { "stats_card" } else { "list_card" };
+        std::fs::write(Path::new(&dir).join(format!("{part} {}.rgba", text(&c["name"]))), &base.data).unwrap();
+    }
     if let Some(diff) = f.diff(&base, &c["out"]) {
         save(c, "list", &base);
         return Err(diff);

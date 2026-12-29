@@ -2,17 +2,16 @@
 mod http;
 
 use coverglow::app::{App, Pane};
-use coverglow::config::Config;
 use coverglow::log::{self, monotonic};
 use coverglow::media::{Command, Media, Source};
 use coverglow::paths::AppPaths;
 use coverglow::player::Reading;
+use coverglow::widget::{Hit, Tab};
 use coverglow::win::desktop::prepare_dpi;
 use coverglow::win::host::{Host, run_until};
 use coverglow::win::window::{Event, Key};
 use serde_json::json;
 use std::sync::mpsc::{Sender, channel};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 use windows::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources};
 
@@ -34,6 +33,22 @@ impl Source for Song {
     }
 }
 
+/// A made-up Spotify and lyrics server.
+fn answer(r: &coverglow::net::Request) -> http::Answer {
+    let song = |n: &str| json!({"type": "track", "id": n, "name": n, "uri": format!("spotify:track:{n}"), "duration_ms": 61000,
+        "artists": [{"name": "Artist", "uri": "spotify:artist:1"}],
+        "album": {"name": "Album", "uri": "spotify:album:1", "images": [{"width": 64, "url": "https://i.scdn.co/a"}]}});
+    let list = json!({"name": "List", "uri": "spotify:playlist:1", "tracks": {"total": 5}, "images": []});
+    match r.url.as_str() {
+        _ if http::is_token(r) => http::token(),
+        u if u.contains("/me/player/queue") => http::ok(json!({"currently_playing": song("夜明けのうた 🎵"), "queue": [song("A"), song("B")]})),
+        u if u.contains("/me/playlists") => http::ok(json!({"items": [list], "next": null})),
+        u if u.contains("lrclib.net") => http::ok(json!({"syncedLyrics": "[00:10.00]one\n[01:20.00]two"})),
+        u if u.contains("i.scdn.co") => Ok(std::fs::read("../icon.png").unwrap()),
+        _ => http::ok(json!([true])),
+    }
+}
+
 /// The real window, volume mixer (read only) and wallpaper, with a made-up song and a temp folder.
 #[test]
 fn the_app_starts_draws_and_quits() {
@@ -46,7 +61,7 @@ fn the_app_starts_draws_and_quits() {
     let mut counts = Vec::new();
     let (commands, sent) = channel();
     for ui in ["neu", "shadcn"] {
-        let cfg = Arc::new(Config::load(&paths.config));
+        let cfg = http::logged_in(dir.path());
         cfg.set("ui", json!(ui));
         cfg.set("lang", json!("en"));
         cfg.set("bg", json!("glass"));
@@ -54,9 +69,16 @@ fn the_app_starts_draws_and_quits() {
         cfg.set("duck", json!(false));
         let source = Song(commands.clone());
         let host = Host::new(Media::start(move || Box::new(source)), dpi).unwrap();
-        let mut app = App::new(paths.clone(), cfg, host, http::FakeHttp::new(|_| http::dropped()), dpi, monotonic());
+        let mut app = App::new(paths.clone(), cfg, host, http::FakeHttp::new(answer), dpi, monotonic());
         let pass = |app: &mut App<Host>, ms| run_until(app, Instant::now() + Duration::from_millis(ms));
         pass(&mut app, 500);
+        for tab in [Tab::Recent, Tab::Lists, Tab::Lyrics, Tab::Stats, Tab::Queue] {
+            let (x, y) = app.place_of(Hit::Tab(tab)).unwrap_or_else(|| panic!("no tab {tab:?}"));
+            app.event(Pane::Widget, Event::Press { x, y, screen: (x, y) }, monotonic());
+            app.event(Pane::Widget, Event::Release { x, y }, monotonic());
+            pass(&mut app, 400);
+        }
+        assert!(app.place_of(Hit::Row(1)).is_some(), "the queue is there");
         app.event(Pane::Widget, Event::RightClick { screen: (300, 200) }, monotonic());
         pass(&mut app, 150);
         for page in ["Appearance", "Widget", "Sleep timer", "Alarm", "Lower while talking", "Notifications", "Language"] {

@@ -503,6 +503,36 @@ def sheet(folder):
     print(f"{len(rows)} states, largest difference {worst}: {path}")
 
 
+ON_LIST_SHEET = {"list_card": ("queue", "recent", "lists", "line 3", "connect", "shadcn light=False solid", "neu light=True lyrics"),
+                 "stats_card": ("period 7", "period all", "neu light=False solid", "shadcn light=True hours")}
+
+
+def lists(folder):
+    """target/parity/lists.png: the five tabs, Python left, Rust right, from the pictures
+    'COVERGLOW_SHEET=<folder> cargo test --test widget' wrote."""
+    pairs = []
+    for name, chosen in ON_LIST_SHEET.items():
+        with open(os.path.join(OUT, name + ".json"), encoding="utf-8") as f:
+            cases = {c["name"]: c["out"] for c in json.load(f)}
+        with open(os.path.join(OUT, name + ".bin"), "rb") as f:
+            data = f.read()
+        for n in chosen:
+            v = cases[n]
+            with open(os.path.join(folder, f"{name} {n}.rgba"), "rb") as f:
+                pairs.append([Image.frombytes("RGBA", (v["w"], v["h"]), d)
+                              for d in (data[v["at"]:v["at"] + v["w"] * v["h"] * v["n"]], f.read())])
+    columns = 3
+    w, h = (max(p[0].size[i] for p in pairs) + 12 for i in (0, 1))
+    out = Image.new("RGB", (columns * (2 * w + 20), -(-len(pairs) // columns) * h + 12), (92, 98, 110))
+    for i, pair in enumerate(pairs):
+        for j, img in enumerate(pair):
+            out.paste(img, (i % columns * (2 * w + 20) + j * w + 12, i // columns * h + 12), img)
+    path = os.path.join(ROOT, "rust", "target", "parity", "lists.png")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    out.save(path)
+    print(path)
+
+
 @part
 def motion(px):
     """Music level, wave, play button and window fade over many made-up frames."""
@@ -1179,8 +1209,8 @@ def stats_card(px):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["sheet"]:
-        sheet(sys.argv[2])
+    if sys.argv[1:2] in (["sheet"], ["lists"]):
+        {"sheet": sheet, "lists": lists}[sys.argv[1]](sys.argv[2])
         sys.exit()
     os.makedirs(OUT, exist_ok=True)
     for name in sys.argv[1:] or PARTS:
