@@ -58,6 +58,16 @@ impl Poller {
         Poller::default()
     }
 
+    fn is_new(&self, r: &Reading) -> bool {
+        self.track.as_ref().is_none_or(|(t, a, al)| (t, a, al) != (&r.title, &r.artist, &r.album))
+    }
+
+    /// Whether apply() would ask for the cover of this answer: for a new song, and as long as there
+    /// is none (Spotify can deliver it after the title, on a slow network).
+    pub fn wants_cover(&self, r: &Reading) -> bool {
+        self.is_new(r) || self.state.art.is_none()
+    }
+
     /// Ok(None): Spotify isn't running. cover is only asked when it may be new.
     pub fn apply(&mut self, answer: Result<Option<Reading>, String>, cover: impl FnOnce() -> Option<Vec<u8>>) {
         let r = match answer {
@@ -79,12 +89,10 @@ impl Poller {
             (self.track, self.state) = (None, TrackState::default());
             return;
         };
-        let track = Some((r.title.clone(), r.artist.clone(), r.album.clone()));
-        let changed = track != self.track;
-        self.track = track;
+        let (changed, wanted) = (self.is_new(&r), self.wants_cover(&r));
+        self.track = Some((r.title.clone(), r.artist.clone(), r.album.clone()));
         let (mut art, mut art_changed) = (self.state.art.take(), self.state.art_changed);
-        // no cover yet: ask on every poll, Spotify can deliver it after the title (slow network)
-        if changed || art.is_none() {
+        if wanted {
             art = cover().filter(|c| !c.is_empty()).map(Arc::new);
             art_changed |= changed || art.is_some();
         }

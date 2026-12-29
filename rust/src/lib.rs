@@ -16,3 +16,6 @@ pub mod draw;
 pub mod widget;
 pub mod player;
 pub mod motion;
+pub mod media;
+pub mod volume;
+pub mod win;
