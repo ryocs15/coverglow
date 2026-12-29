@@ -202,6 +202,59 @@ def shapes(px):
     return out
 
 
+@part
+def painter(px):
+    """Coverglow's own helpers: rr(), the neumorphic buttons, rounded covers, glass."""
+    rnd, out = random.Random(5), []
+    for sc in (0.6, 1, 1.5, 1.8):
+        # a card with see-through corners on nothing, like the widget's
+        w, h = round(150 * sc), round(110 * sc)
+        card = Image.linear_gradient("L").resize((w, h))
+        card = Image.merge("RGBA", (card, card.transpose(Image.Transpose.FLIP_LEFT_RIGHT), card, s._rr_mask(
+            w, h, 0, 0, w, h, 20 * sc)))
+        at = px.add(card)
+        boxes = [(10, 10, 62, 62, 0, True), (20.3, 30.7, 100.2, 88.9, 21.3, False), (40, 40, 58, 58, 0, True),
+                 (-9, -7, 30, 32, 12, False), (120, 90, 172, 142, 0, True), (5, 5, 5.3, 80, 2, False),
+                 (30, 50, 120, 54, 2, False), (60, 20, 60.8, 70, 0, False), (12.5, 60.1, 48.9, 96.5, 0, True),
+                 (200, 10, 240, 50, 5, False)]
+        for ui, looks in (("material", [(False, False)]), ("shadcn", [(False, False)]),
+                          ("neu", [(False, False), (True, False), (False, True)])):
+            for glass, clear in looks:
+                s.set_style(ui, sc)
+                p = s.build_neu(True, (0.58, 0.6))
+                s.STYLE.update(hi=p["hi"], lo=p["lo"], surf=p["surface"], glass=glass, clear=clear)
+                style = {"ui": ui, "scale": sc, "glass": glass, "clear": clear}
+                for box in boxes:
+                    b = [v * sc for v in box[:5]]
+                    near, far = p["surface"], p["primary"]
+                    ops = [("rr", {"color": far, "alpha": a}) for a in (255, 110, 26)] + [("rr", {"color": near, "alpha": 255})]
+                    if ui == "neu" and min(b[2] - b[0], b[3] - b[1]) > 4:   # Pillow refuses thinner buttons
+                        ops += [("btn", {"color": c, "pressed": q}) for c in (near, far) for q in (False, True)]
+                        ops += [("raise", {}), ("inset", {}), ("glass", {})]
+                    for op, args in ops:
+                        img = card.copy()
+                        if op == "rr":
+                            s.rr(img, *b, args["color"], alpha=args["alpha"], ellipse=box[5])
+                        elif op == "btn":
+                            s.neu_btn(img, *b, args["color"], ellipse=box[5], pressed=args["pressed"])
+                        else:
+                            {"raise": s.neu_raise, "inset": s.neu_inset, "glass": s.neu_glass}[op](img, *b, ellipse=box[5])
+                        out.append({"op": op, **style, **args, "box": b, "ellipse": box[5], "src": at, "out": px.add(img)})
+                if not glass and not clear:
+                    for cw, ch in ((200, 200), (1, 1), (90, 41), (33, 120)):
+                        cover = noise(rnd, cw, ch, "RGB")
+                        size, r = round(120 * sc), 20 * sc
+                        out.append({"op": "cover", **style, "size": size, "r": r, "src": px.add(cover),
+                                    "out": px.add(s.rounded_image(cover, size, r))})
+    small = noise(rnd, 160, 90, "RGB").filter(ImageFilter.GaussianBlur(3))
+    at = px.add(small)
+    for mon, x, y, w, h in (((0, 0), 100, 50, 200, 90), ((-640, 10), -630, 13, 57, 33), ((0, 0), 550, 300, 200, 120),
+                            ((0, 0), -30, -9, 100, 60), ((0, 0), 2, 6, 40, 40)):
+        out.append({"op": "glass_crop", "mon": mon, "at": [x, y, w, h], "src": at,
+                    "out": px.add(s._glass_crop(small, mon, x, y, w, h))})
+    return out
+
+
 if __name__ == "__main__":
     os.makedirs(OUT, exist_ok=True)
     for name in sys.argv[1:] or PARTS:

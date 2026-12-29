@@ -3,5 +3,6 @@
 
 pub mod ft;
 pub mod image;
+pub mod painter;
 pub mod scale;
 pub mod shapes;
