@@ -4,8 +4,8 @@
 param([int]$Seconds = 60)
 
 function Get-Widgets {
-    Get-Process Coverglow -ErrorAction SilentlyContinue | ForEach-Object {
-        $kind = if ($_.Path -like '*\rust\target\*') { 'Rust' } else { 'Python' }
+    Get-Process Coverglow, Coverglow-Rust -ErrorAction SilentlyContinue | ForEach-Object {
+        $kind = if ($_.Path -like '*\rust*') { 'Rust' } else { 'Python' }
         [pscustomobject]@{ Id = $_.Id; Kind = $kind; Cpu = $_.CPU; Memory = $_.PrivateMemorySize64
                            Handles = $_.HandleCount; Threads = $_.Threads.Count }
     }
