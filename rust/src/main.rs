@@ -8,12 +8,11 @@ use coverglow::media::{Gsmtc, Media};
 use coverglow::net::Net;
 use coverglow::paths::{AppPaths, MUTEX_NAME};
 use coverglow::update::APP_VERSION;
-use coverglow::win::desktop::prepare_dpi;
+use coverglow::win::desktop::{exact_timers, prepare_dpi};
 use coverglow::win::host::{Host, run};
 use coverglow::win::startup;
 use std::sync::Arc;
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
-use windows::Win32::Media::timeBeginPeriod;
 use windows::Win32::System::Threading::CreateMutexW;
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONINFORMATION, MessageBoxW};
 use windows::core::{HSTRING, w};
@@ -47,9 +46,7 @@ fn main() {
     let cfg = Arc::new(Config::load(&paths.config));
 
     let dpi = prepare_dpi();
-    // SAFETY: plain call. Windows' timer ticks every 15.6 ms by default: 1 ms, so animations don't
-    // stutter. It ends with the program.
-    unsafe { timeBeginPeriod(1) };
+    exact_timers();
     let media = Media::start(|| Box::new(Gsmtc::new()));
     let host = match Host::new(media, dpi) {
         Ok(host) => host,

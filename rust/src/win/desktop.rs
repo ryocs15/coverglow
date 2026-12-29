@@ -13,6 +13,11 @@ use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAtt
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
+use windows::Win32::Media::timeBeginPeriod;
+use windows::Win32::System::Threading::{
+    GetCurrentProcess, PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+    PROCESS_POWER_THROTTLING_STATE, ProcessPowerThrottling, SetProcessInformation,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, PROCESS_SYSTEM_DPI_AWARE, SetProcessDpiAwareness};
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -58,6 +63,23 @@ pub fn prepare_dpi() -> f64 {
     unsafe {
         let _ = SetProcessDpiAwareness(PROCESS_SYSTEM_DPI_AWARE);
         GetDpiForSystem() as f64 / 96.0
+    }
+}
+
+/// Let the program wait to the millisecond, so animations don't stutter: by default Windows' timer
+/// ticks every 15.6 ms. Ends with the program.
+pub fn exact_timers() {
+    let rules = PROCESS_POWER_THROTTLING_STATE {
+        Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
+        ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        StateMask: 0, // don't ignore it
+    };
+    // SAFETY: rules lives through the call and its size is given. Windows 10 doesn't know this rule
+    // and refuses it, but always keeps the timer.
+    unsafe {
+        timeBeginPeriod(1);
+        let size = size_of_val(&rules) as u32;
+        let _ = SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, (&raw const rules).cast(), size);
     }
 }
 
