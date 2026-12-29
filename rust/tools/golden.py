@@ -229,6 +229,47 @@ for song, exact, search in [
                   "state": ly.state, "synced": ly.synced, "lines": ly.lines()})
 put("lyrics_replies.json", cases)
 
+# the Stats tab: every period, on several made-up days
+from datetime import date, timedelta  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+
+
+def make_day(rnd, scale):
+    names = ["A", "Şarkı", "C", "D, E", "東京"]
+    art = {a: float(rnd.randint(0, 5) * 60 * scale) for a in rnd.sample(names, 3)}   # many equal times
+    d = {"sec": sum(art.values()) + rnd.choice((0, 0.5)), "plays": rnd.randint(0, 40), "artists": art,
+         "tracks": {f"T{rnd.randint(1, 4)}\t{a}": v for a, v in art.items()}}
+    if rnd.random() < .8:
+        d["hours"] = {str(h): rnd.uniform(0, 3000) for h in rnd.sample(range(24), 4)}
+    return d
+
+
+rnd = random.Random(11)
+imported = {(date(2023, 1, 20) + timedelta(days=i)).isoformat(): make_day(rnd, 2) for i in range(1100) if rnd.random() < .7}
+live = {(date(2025, 11, 1) + timedelta(days=i)).isoformat(): make_day(rnd, 3) for i in range(125) if rnd.random() < .8}
+live["2024-02-28"] = make_day(rnd, 1)
+cases = []
+for today in ("2026-03-01", "2026-01-01", "2024-02-29", "2026-02-28", "2025-12-31"):
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return cls.fromisoformat(today)
+    s.date = Today
+    for name, lv, im in (("both", live, imported), ("live", live, {}), ("none", {}, {})):
+        app = SimpleNamespace(cfg={}, stats={"days": lv}, imported=im, import_ver=0, _streak_cache=None)
+        for fn in ("_stat_get", "_streaks", "_stats_summary", "_since", "_index_imported", "_last_year_today"):
+            setattr(app, fn, getattr(s.App, fn).__get__(app))
+        app._index_imported()
+        sums = []
+        for period in ("7", "30", "365", "all", "y2025", "y2024", "m2025-02", "m" + today[:7], "m2025-12"):
+            for s.LANG in ("tr", "en"):
+                app.cfg["stats_period"], app._sum_cache, app._imp_cache = period, (None,), (None,)
+                sums.append([period, s.LANG, app._stats_summary()])
+        since = [app._since(a) for a in ("A", "D, E", "nobody")]
+        cases.append({"today": today, "data": name, "sums": sums, "streaks": app._streaks(), "since": since,
+                      "last_year": app._last_year_today()})
+put("summary.json", {"live": live, "imported": imported, "cases": cases}, indent=None)
+
 # a token encrypted by Python's DPAPI code (fake value)
 put("dpapi_config.json", {"client_id": "x",
                           "refresh_token_enc": base64.b64encode(s._dpapi(b"secret-rt", True)).decode()})

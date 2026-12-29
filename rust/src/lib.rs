@@ -12,6 +12,8 @@ pub mod update;
 pub mod palette;
 pub mod lyrics;
 pub mod stats;
+pub mod summary;
+pub mod history;
 pub mod import;
 pub mod dialog;
 pub mod draw;
