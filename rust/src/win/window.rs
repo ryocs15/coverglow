@@ -1,0 +1,357 @@
+//! A window without a frame whose pixels can be see-through (UpdateLayeredWindowIndirect), and the
+//! mouse on it. Fully transparent pixels let clicks through to what is behind.
+
+use crate::draw::image::Rgba;
+use crate::log::log_error;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::c_void;
+use std::time::Instant;
+use windows::Win32::Foundation::{
+    COLORREF, ERROR_CLASS_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+};
+use windows::Win32::Graphics::Gdi::{
+    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen, CreateCompatibleDC,
+    CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, ReleaseDC, ScreenToClient,
+    SelectObject,
+};
+use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, HTCLIENT, IDC_ARROW,
+    IDC_HAND, LoadCursorW, MA_NOACTIVATE, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
+    PeekMessageW, QS_ALLINPUT, RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    SetCursor, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
+    UpdateLayeredWindowIndirect, WM_CAPTURECHANGED, WM_CLOSE, WM_DISPLAYCHANGE, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_POPUP,
+};
+use windows::core::{Error, HSTRING, PCWSTR, Result, w};
+
+/// x, y: physical pixels in the window; screen: on the screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    Move { x: i32, y: i32, screen: (i32, i32) },
+    /// Left button. Until its Release every mouse event comes here, also from outside the window.
+    Press { x: i32, y: i32, screen: (i32, i32) },
+    Release { x: i32, y: i32 },
+    /// Instead of the second Press.
+    DoubleClick { x: i32, y: i32, screen: (i32, i32) },
+    RightClick { screen: (i32, i32) },
+    Wheel { x: i32, y: i32, up: bool, ctrl: bool },
+    Leave,
+    /// Something else took the mouse while the button was down; there will be no Release.
+    LostMouse,
+    /// Monitors, resolution or taskbar changed.
+    DisplayChange,
+    Close,
+}
+
+#[derive(Default)]
+struct Mouse {
+    /// Windows will tell when it leaves.
+    inside: bool,
+    /// The left button went down here and is still down.
+    held: bool,
+    hand: bool,
+}
+
+thread_local! {
+    static EVENTS: RefCell<VecDeque<(HWND, Event)>> = RefCell::default();
+    static MICE: RefCell<HashMap<isize, Mouse>> = RefCell::default();
+}
+
+fn mouse<T>(hwnd: HWND, f: impl FnOnce(&mut Mouse) -> T) -> T {
+    MICE.with_borrow_mut(|mice| f(mice.entry(hwnd.0 as isize).or_default()))
+}
+
+unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let send = |e| EVENTS.with_borrow_mut(|q| q.push_back((hwnd, e)));
+    let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
+    let on_screen = || {
+        let mut p = POINT { x, y };
+        // SAFETY: p is a valid place for the result.
+        let _ = unsafe { ClientToScreen(hwnd, &mut p) };
+        (p.x, p.y)
+    };
+    // SAFETY (all calls below): hwnd is the window this message is for.
+    match msg {
+        WM_MOUSEMOVE => {
+            if !mouse(hwnd, |m| std::mem::replace(&mut m.inside, true)) {
+                let size = size_of::<TRACKMOUSEEVENT>() as u32;
+                let mut t = TRACKMOUSEEVENT { cbSize: size, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                let _ = unsafe { TrackMouseEvent(&mut t) };
+            }
+            send(Event::Move { x, y, screen: on_screen() });
+        }
+        WM_MOUSELEAVE => {
+            mouse(hwnd, |m| m.inside = false);
+            send(Event::Leave);
+        }
+        WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+            mouse(hwnd, |m| m.held = true);
+            unsafe { SetCapture(hwnd) };
+            let screen = on_screen();
+            send(if msg == WM_LBUTTONDOWN {
+                Event::Press { x, y, screen }
+            } else {
+                Event::DoubleClick { x, y, screen }
+            });
+        }
+        WM_LBUTTONUP => {
+            if mouse(hwnd, |m| std::mem::take(&mut m.held)) {
+                let _ = unsafe { ReleaseCapture() };
+                send(Event::Release { x, y });
+            }
+        }
+        WM_CAPTURECHANGED => {
+            if mouse(hwnd, |m| std::mem::take(&mut m.held)) {
+                send(Event::LostMouse);
+            }
+        }
+        WM_RBUTTONUP => send(Event::RightClick { screen: on_screen() }),
+        WM_MOUSEWHEEL => {
+            const CTRL: usize = 8;
+            let mut p = POINT { x, y }; // the only one given in screen coordinates
+            let _ = unsafe { ScreenToClient(hwnd, &mut p) };
+            let up = (wp.0 >> 16) as i16 > 0;
+            send(Event::Wheel { x: p.x, y: p.y, up, ctrl: wp.0 & CTRL != 0 });
+        }
+        WM_SETCURSOR if lp.0 as u16 as u32 == HTCLIENT => {
+            point_with(mouse(hwnd, |m| m.hand));
+            return LRESULT(1);
+        }
+        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize), // the app in front stays there
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => send(Event::DisplayChange),
+        WM_CLOSE => send(Event::Close),
+        _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
+    }
+    LRESULT(0)
+}
+
+fn point_with(hand: bool) {
+    // SAFETY: Windows' own cursors, which are never freed.
+    unsafe {
+        let cursor = LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW });
+        SetCursor(cursor.ok());
+    }
+}
+
+/// Handle this thread's messages until one becomes an event, or until the time is up (None).
+pub fn next_event(until: Instant) -> Option<(HWND, Event)> {
+    loop {
+        if let Some(e) = EVENTS.with_borrow_mut(VecDeque::pop_front) {
+            return Some(e);
+        }
+        let mut msg = MSG::default();
+        // SAFETY: msg is a valid place for the message; handle() doesn't unwind (it only queues).
+        unsafe {
+            if PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+                continue;
+            }
+        }
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return None;
+        }
+        let ms = left.as_micros().div_ceil(1000).min(60_000) as u32;
+        // SAFETY: no handles are passed.
+        unsafe { MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+    }
+}
+
+pub struct LayeredWindow {
+    hwnd: HWND,
+    w: usize,
+    h: usize,
+    /// Opacity of the whole window; takes effect with the next drawing.
+    pub alpha: u8,
+    screen: HDC,
+    memory: HDC,
+    bitmap: HBITMAP,
+    /// The bitmap's w * h * 4 bytes.
+    bits: *mut u8,
+    /// Rows that hold a picture; those below are empty.
+    used: usize,
+}
+
+impl LayeredWindow {
+    /// Off the screen until it is moved. Never takes the keyboard, not in the taskbar or Alt+Tab.
+    pub fn new(class: &str, w: usize, h: usize) -> Result<LayeredWindow> {
+        let class = HSTRING::from(class);
+        // SAFETY: every pointer is to a live local; on an error Drop frees what exists so far
+        // (its calls ignore empty handles).
+        unsafe {
+            let module = GetModuleHandleW(None)?;
+            let kind = WNDCLASSEXW {
+                cbSize: size_of::<WNDCLASSEXW>() as u32,
+                style: CS_DBLCLKS,
+                lpfnWndProc: Some(handle),
+                hInstance: module.into(),
+                lpszClassName: PCWSTR(class.as_ptr()),
+                ..Default::default()
+            };
+            if RegisterClassExW(&kind) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+                return Err(Error::from_win32());
+            }
+            let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let (x, y, wide, high) = (-30000, -30000, w as i32, h as i32);
+            let hwnd =
+                CreateWindowExW(style, &class, w!("Coverglow"), WS_POPUP, x, y, wide, high, None, None, None, None)?;
+            let screen = GetDC(None);
+            let memory = CreateCompatibleDC(Some(screen));
+            let mut window = LayeredWindow {
+                hwnd,
+                w,
+                h,
+                alpha: 255,
+                screen,
+                memory,
+                bitmap: HBITMAP::default(),
+                bits: std::ptr::null_mut(),
+                used: 0,
+            };
+            let mut info = BITMAPINFO::default();
+            info.bmiHeader = BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: wide,
+                biHeight: -high, // rows from the top
+                biPlanes: 1,
+                biBitCount: 32,
+                ..Default::default()
+            };
+            let mut bits: *mut c_void = std::ptr::null_mut();
+            window.bitmap = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
+            window.bits = bits.cast();
+            SelectObject(memory, window.bitmap.into());
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            Ok(window)
+        }
+    }
+
+    pub fn hwnd(&self) -> HWND {
+        self.hwnd
+    }
+
+    pub fn position(&self) -> (i32, i32) {
+        let mut r = RECT::default();
+        // SAFETY: r is a valid place for the result.
+        let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
+        (r.left, r.top)
+    }
+
+    pub fn move_to(&self, x: i32, y: i32) {
+        // SAFETY: our own window.
+        let _ = unsafe { SetWindowPos(self.hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER) };
+    }
+
+    /// A hand while the mouse is on something clickable, else the arrow.
+    pub fn set_cursor(&self, hand: bool) {
+        if mouse(self.hwnd, |m| std::mem::replace(&mut m.hand, hand)) != hand {
+            point_with(hand);
+        }
+    }
+
+    fn bytes(&mut self) -> &mut [u8] {
+        // SAFETY: the bitmap has w * h pixels of 4 bytes, lives as long as self, and &mut self
+        // means nobody else writes to it.
+        unsafe { std::slice::from_raw_parts_mut(self.bits, self.w * self.h * 4) }
+    }
+
+    /// The window's bitmap: premultiplied BGRA.
+    pub fn pixels(&mut self) -> &[u8] {
+        self.bytes()
+    }
+
+    /// Show the upper rows of a picture as wide as the window, with nothing below. move_to: move
+    /// the window at the same moment, so the old picture is never seen in the new place.
+    pub fn show(&mut self, img: &Rgba, rows: usize, move_to: Option<(i32, i32)>) {
+        let rows = rows.clamp(1, self.h);
+        self.copy(&img.crop(0, 0, self.w as i32, rows as i32), 0, 0);
+        let (line, used) = (self.w * 4, self.used);
+        if used > rows {
+            self.bytes()[rows * line..used * line].fill(0);
+        }
+        self.used = rows;
+        self.commit(None, move_to);
+    }
+
+    /// Replace a part of the picture.
+    pub fn show_part(&mut self, img: &Rgba, x: i32, y: i32) {
+        let part = RECT {
+            left: x.max(0),
+            top: y.max(0),
+            right: (x + img.w as i32).min(self.w as i32),
+            bottom: (y + img.h as i32).min(self.h as i32),
+        };
+        if part.left < part.right && part.top < part.bottom {
+            self.copy(img, x, y);
+            self.commit(Some(part), None);
+        }
+    }
+
+    /// Make a change of alpha visible.
+    pub fn apply_alpha(&mut self) {
+        self.commit(None, None);
+    }
+
+    fn copy(&mut self, img: &Rgba, x: i32, y: i32) {
+        let (w, h) = (self.w as i32, self.h as i32);
+        let (x0, y0) = (x.max(0), y.max(0));
+        let part = img.crop(x0 - x, y0 - y, (w - x).min(img.w as i32), (h - y).min(img.h as i32));
+        let (from, wide) = (part.premultiplied_bgra(), part.w * 4);
+        let line = self.w * 4;
+        for (i, row) in from.chunks(wide.max(1)).enumerate() {
+            let at = (y0 as usize + i) * line + x0 as usize * 4;
+            self.bytes()[at..at + wide].copy_from_slice(row);
+        }
+    }
+
+    fn commit(&self, part: Option<RECT>, move_to: Option<(i32, i32)>) {
+        let size = SIZE { cx: self.w as i32, cy: self.h as i32 };
+        let origin = POINT::default();
+        let place = move_to.map(|(x, y)| POINT { x, y });
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: self.alpha,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let info = UPDATELAYEREDWINDOWINFO {
+            cbSize: size_of::<UPDATELAYEREDWINDOWINFO>() as u32,
+            hdcDst: self.screen,
+            pptDst: place.as_ref().map_or(std::ptr::null(), |p| p),
+            psize: &size,
+            hdcSrc: self.memory,
+            pptSrc: &origin,
+            crKey: COLORREF(0),
+            pblend: &blend,
+            dwFlags: ULW_ALPHA,
+            prcDirty: part.as_ref().map_or(std::ptr::null(), |r| r),
+        };
+        // SAFETY: everything info points to is a local of this function.
+        if !unsafe { UpdateLayeredWindowIndirect(self.hwnd, &info) }.as_bool() {
+            log_error(&format!("could not draw the window: {:?}", Error::from_win32()));
+        }
+    }
+}
+
+impl Drop for LayeredWindow {
+    fn drop(&mut self) {
+        // SAFETY: each was made by new() and is freed once; the bitmap goes after the DC it is in.
+        unsafe {
+            let _ = DeleteDC(self.memory);
+            let _ = DeleteObject(self.bitmap.into());
+            ReleaseDC(None, self.screen);
+            let _ = DestroyWindow(self.hwnd);
+        }
+        let own = self.hwnd;
+        MICE.with_borrow_mut(|m| m.remove(&(own.0 as isize)));
+        EVENTS.with_borrow_mut(|q| q.retain(|(hwnd, _)| *hwnd != own));
+    }
+}

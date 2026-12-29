@@ -3,6 +3,7 @@
 pub mod desktop;
 pub mod spotify;
 pub mod startup;
+pub mod window;
 
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Com::{COINIT, CoInitializeEx};
