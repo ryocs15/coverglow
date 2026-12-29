@@ -1,0 +1,133 @@
+//! Spotify's replies as our lists. Missing or odd parts are left out, never an error.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// Rows of the queue that can be shown.
+const QUEUE_ROWS: usize = 5;
+
+/// A row of Up next, also as saved in cache/queue.json.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct QueueItem {
+    #[serde(default)]
+    pub id: Option<String>,
+    pub name: String,
+    pub sub: String,
+    /// The cover.
+    pub url: Option<String>,
+    /// Seconds.
+    pub dur: f64,
+}
+
+/// A row of Playlists, also as saved in cache/playlists.json.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Playlist {
+    pub name: String,
+    pub uri: String,
+    pub sub: String,
+    /// Songs in it.
+    pub n: Option<u64>,
+    pub url: Option<String>,
+}
+
+/// What Spotify says is playing.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Current {
+    pub name: String,
+    /// None for podcasts and local files.
+    pub id: Option<String>,
+    pub artist_uri: Option<String>,
+    pub album_uri: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Device {
+    pub id: String,
+    pub name: String,
+    pub kind: String,
+    pub active: bool,
+}
+
+fn text(v: &Value) -> String {
+    v.as_str().unwrap_or_default().into()
+}
+
+fn some_text(v: &Value) -> Option<String> {
+    v.as_str().filter(|t| !t.is_empty()).map(String::from)
+}
+
+/// An address inside Spotify; it will be opened, so nothing else may pass.
+fn uri(v: &Value) -> Option<String> {
+    some_text(v).filter(|t| t.starts_with("spotify:"))
+}
+
+fn list(v: &Value) -> &[Value] {
+    v.as_array().map_or(&[], |a| a)
+}
+
+/// Pictures with their widths, the smallest first; those without a width last.
+fn pictures(v: &Value) -> Vec<(Option<u64>, &str)> {
+    let mut out: Vec<_> = list(v).iter().filter_map(|i| Some((i["width"].as_u64(), i["url"].as_str()?))).collect();
+    out.sort_by_key(|(w, _)| w.unwrap_or(9999));
+    out
+}
+
+pub fn queue(reply: &Value) -> (Current, Vec<QueueItem>) {
+    let now = &reply["currently_playing"];
+    let is_track = now["type"].as_str().unwrap_or("track") == "track";
+    let current = Current {
+        name: text(&now["name"]),
+        id: some_text(&now["id"]).filter(|_| is_track),
+        artist_uri: uri(&now["artists"][0]["uri"]).or_else(|| uri(&now["show"]["uri"])),
+        album_uri: uri(&now["album"]["uri"]),
+    };
+    let items = list(&reply["queue"]).iter().filter(|it| it.is_object()).take(QUEUE_ROWS).map(queue_item);
+    (current, items.collect())
+}
+
+fn queue_item(it: &Value) -> QueueItem {
+    let show = &it["show"];
+    let (sub, pics) = if it["type"] == "episode" {
+        let own = pictures(&it["images"]);
+        (text(&show["name"]), if own.is_empty() { pictures(&show["images"]) } else { own })
+    } else {
+        let artists: Vec<_> = list(&it["artists"]).iter().map(|a| text(&a["name"])).collect();
+        (artists.join(", "), pictures(&it["album"]["images"]))
+    };
+    // the 300 px one: it is also shown large at once when the row is picked
+    let pic = pics.iter().find(|(w, _)| w.unwrap_or(0) >= 200).or(pics.last());
+    QueueItem {
+        id: some_text(&it["id"]),
+        name: text(&it["name"]),
+        sub,
+        url: pic.map(|(_, url)| url.to_string()),
+        dur: it["duration_ms"].as_f64().unwrap_or(0.0) / 1000.0,
+    }
+}
+
+pub fn playlists(reply: &Value) -> Vec<Playlist> {
+    let playlist = |x: &Value| {
+        // Spotify renamed "tracks" to "items" in 2026
+        let songs = if x["items"].is_object() { &x["items"] } else { &x["tracks"] };
+        Some(Playlist {
+            uri: uri(&x["uri"])?,
+            name: text(&x["name"]),
+            sub: text(&x["owner"]["display_name"]),
+            n: songs["total"].as_u64(),
+            url: pictures(&x["images"]).first().map(|(_, url)| url.to_string()),
+        })
+    };
+    list(&reply["items"]).iter().filter_map(playlist).collect()
+}
+
+pub fn devices(reply: &Value) -> Vec<Device> {
+    let device = |d: &Value| {
+        Some(Device {
+            id: some_text(&d["id"])?,
+            name: some_text(&d["name"]).unwrap_or_else(|| "?".into()),
+            kind: text(&d["type"]),
+            active: d["is_active"] == true,
+        })
+    };
+    list(&reply["devices"]).iter().filter_map(device).collect()
+}

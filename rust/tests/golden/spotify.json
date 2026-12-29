@@ -1,0 +1,432 @@
+{
+ "queue": [
+  [
+   {
+    "currently_playing": {
+     "type": "track",
+     "id": "id-Now",
+     "name": "Now",
+     "duration_ms": 61000,
+     "artists": [
+      {
+       "name": "X",
+       "uri": "spotify:artist:X"
+      },
+      {
+       "name": "Y",
+       "uri": "spotify:artist:Y"
+      }
+     ],
+     "album": {
+      "uri": "spotify:album:x",
+      "images": []
+     }
+    },
+    "queue": [
+     {
+      "type": "track",
+      "id": "id-One",
+      "name": "One",
+      "duration_ms": 61000,
+      "artists": [
+       {
+        "name": "A",
+        "uri": "spotify:artist:A"
+       },
+       {
+        "name": "B",
+        "uri": "spotify:artist:B"
+       }
+      ],
+      "album": {
+       "uri": "spotify:album:x",
+       "images": [
+        {
+         "url": "b",
+         "width": 640
+        },
+        {
+         "url": "m",
+         "width": 300
+        },
+        {
+         "url": "s",
+         "width": 64
+        }
+       ]
+      }
+     },
+     {
+      "type": "track",
+      "id": "id-Small only",
+      "name": "Small only",
+      "duration_ms": 61000,
+      "artists": [
+       {
+        "name": "A",
+        "uri": "spotify:artist:A"
+       }
+      ],
+      "album": {
+       "uri": "spotify:album:x",
+       "images": [
+        {
+         "url": "s",
+         "width": 64
+        },
+        {
+         "url": "t",
+         "width": 32
+        }
+       ]
+      }
+     },
+     {
+      "type": "track",
+      "id": "id-No size",
+      "name": "No size",
+      "duration_ms": 61000,
+      "artists": [
+       {
+        "name": "A",
+        "uri": "spotify:artist:A"
+       }
+      ],
+      "album": {
+       "uri": "spotify:album:x",
+       "images": [
+        {
+         "url": "p"
+        },
+        {
+         "url": "q"
+        }
+       ]
+      }
+     },
+     {
+      "type": "track",
+      "id": null,
+      "name": "Local",
+      "duration_ms": 61000,
+      "artists": [],
+      "album": {
+       "uri": "spotify:album:x",
+       "images": []
+      }
+     },
+     {
+      "type": "track",
+      "id": "id-Şarkı 東京",
+      "name": "Şarkı 東京",
+      "duration_ms": null,
+      "artists": [
+       {
+        "name": "A",
+        "uri": "spotify:artist:A"
+       }
+      ],
+      "album": {
+       "uri": "spotify:album:x",
+       "images": []
+      }
+     },
+     {
+      "type": "track",
+      "id": "id-Sixth",
+      "name": "Sixth",
+      "duration_ms": 61000,
+      "artists": [
+       {
+        "name": "A",
+        "uri": "spotify:artist:A"
+       }
+      ],
+      "album": {
+       "uri": "spotify:album:x",
+       "images": []
+      }
+     }
+    ]
+   },
+   {
+    "name": "Now",
+    "id": "id-Now",
+    "artist_uri": "spotify:artist:X",
+    "album_uri": "spotify:album:x"
+   },
+   [
+    {
+     "id": "id-One",
+     "name": "One",
+     "sub": "A, B",
+     "url": "m",
+     "dur": 61.0
+    },
+    {
+     "id": "id-Small only",
+     "name": "Small only",
+     "sub": "A",
+     "url": "s",
+     "dur": 61.0
+    },
+    {
+     "id": "id-No size",
+     "name": "No size",
+     "sub": "A",
+     "url": "q",
+     "dur": 61.0
+    },
+    {
+     "id": null,
+     "name": "Local",
+     "sub": "",
+     "url": null,
+     "dur": 61.0
+    },
+    {
+     "id": "id-Şarkı 東京",
+     "name": "Şarkı 東京",
+     "sub": "A",
+     "url": null,
+     "dur": 0.0
+    }
+   ]
+  ],
+  [
+   {
+    "currently_playing": {
+     "type": "episode",
+     "id": "e",
+     "name": "Ep",
+     "show": {
+      "uri": "spotify:show:s"
+     }
+    },
+    "queue": [
+     {
+      "type": "episode",
+      "id": "e1",
+      "name": "Own picture",
+      "duration_ms": 3600500,
+      "images": [
+       {
+        "url": "b",
+        "width": 640
+       },
+       {
+        "url": "m",
+        "width": 300
+       },
+       {
+        "url": "s",
+        "width": 64
+       }
+      ],
+      "show": {
+       "name": "Show"
+      }
+     },
+     {
+      "type": "episode",
+      "id": "e2",
+      "name": "Show's",
+      "show": {
+       "name": "Show",
+       "images": [
+        {
+         "url": "b",
+         "width": 640
+        },
+        {
+         "url": "m",
+         "width": 300
+        },
+        {
+         "url": "s",
+         "width": 64
+        }
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "name": "Ep",
+    "id": null,
+    "artist_uri": "spotify:show:s",
+    "album_uri": null
+   },
+   [
+    {
+     "id": "e1",
+     "name": "Own picture",
+     "sub": "Show",
+     "url": "m",
+     "dur": 3600.5
+    },
+    {
+     "id": "e2",
+     "name": "Show's",
+     "sub": "Show",
+     "url": "m",
+     "dur": 0.0
+    }
+   ]
+  ],
+  [
+   {
+    "currently_playing": null,
+    "queue": null
+   },
+   {
+    "name": null,
+    "id": null,
+    "artist_uri": null,
+    "album_uri": null
+   },
+   []
+  ],
+  [
+   {},
+   {
+    "name": null,
+    "id": null,
+    "artist_uri": null,
+    "album_uri": null
+   },
+   []
+  ]
+ ],
+ "playlists": [
+  [
+   {
+    "items": [
+     null,
+     {
+      "name": "No uri"
+     },
+     {
+      "name": "A",
+      "uri": "spotify:playlist:1",
+      "images": null,
+      "owner": null,
+      "tracks": {
+       "total": 3
+      }
+     },
+     {
+      "name": "B",
+      "uri": "spotify:playlist:2",
+      "images": [
+       {
+        "url": "b",
+        "width": 640
+       },
+       {
+        "url": "m",
+        "width": 300
+       },
+       {
+        "url": "s",
+        "width": 64
+       }
+      ],
+      "owner": {
+       "display_name": "Me"
+      },
+      "items": {
+       "total": 0
+      }
+     },
+     {
+      "name": "C",
+      "uri": "spotify:playlist:3",
+      "images": [
+       {
+        "url": "p"
+       }
+      ],
+      "owner": {
+       "display_name": null
+      }
+     }
+    ]
+   },
+   [
+    {
+     "name": "A",
+     "uri": "spotify:playlist:1",
+     "sub": "",
+     "n": 3,
+     "url": null
+    },
+    {
+     "name": "B",
+     "uri": "spotify:playlist:2",
+     "sub": "Me",
+     "n": 0,
+     "url": "s"
+    },
+    {
+     "name": "C",
+     "uri": "spotify:playlist:3",
+     "sub": "",
+     "n": null,
+     "url": "p"
+    }
+   ]
+  ],
+  [
+   {
+    "items": null
+   },
+   []
+  ]
+ ],
+ "devices": [
+  [
+   {
+    "devices": [
+     {
+      "id": "1",
+      "name": "PC",
+      "type": "Computer",
+      "is_active": true
+     },
+     {
+      "id": null,
+      "name": "x"
+     },
+     {
+      "id": "2"
+     }
+    ]
+   },
+   [
+    {
+     "id": "1",
+     "name": "PC",
+     "type": "Computer",
+     "active": true
+    },
+    {
+     "id": "2",
+     "name": "?",
+     "type": "",
+     "active": false
+    }
+   ]
+  ],
+  [
+   {
+    "devices": null
+   },
+   []
+  ],
+  [
+   {},
+   []
+  ]
+ ]
+}

@@ -156,6 +156,52 @@ import urllib.parse  # noqa: E402
 q = "a&b=c+d /é ışığı 東京~*-_.!'()"
 put("query.json", {"value": q, "out": urllib.parse.urlencode({"q": q, "b c": "1"})})
 
+# Spotify's replies, and what the account makes of them
+def img(url, w=None):
+    return {"url": url} if w is None else {"url": url, "width": w}
+
+
+def track(name, artists=("A",), images=(), dur=61000, **more):
+    return dict({"type": "track", "id": "id-" + name, "name": name, "duration_ms": dur,
+                 "artists": [{"name": a, "uri": "spotify:artist:" + a} for a in artists],
+                 "album": {"uri": "spotify:album:x", "images": list(images)}}, **more)
+
+
+sizes = [img("b", 640), img("m", 300), img("s", 64)]
+queues = [
+    {"currently_playing": track("Now", ("X", "Y")), "queue": [
+        track("One", ("A", "B"), sizes), track("Small only", images=[img("s", 64), img("t", 32)]),
+        track("No size", images=[img("p"), img("q")]), track("Local", (), id=None), track("Şarkı 東京", dur=None),
+        track("Sixth")]},
+    {"currently_playing": {"type": "episode", "id": "e", "name": "Ep", "show": {"uri": "spotify:show:s"}}, "queue": [
+        {"type": "episode", "id": "e1", "name": "Own picture", "duration_ms": 3600500, "images": sizes,
+         "show": {"name": "Show"}},
+        {"type": "episode", "id": "e2", "name": "Show's", "show": {"name": "Show", "images": sizes}}]},
+    {"currently_playing": None, "queue": None}, {},
+]
+pages = [{"items": [
+    None, {"name": "No uri"}, {"name": "A", "uri": "spotify:playlist:1", "images": None, "owner": None, "tracks": {"total": 3}},
+    {"name": "B", "uri": "spotify:playlist:2", "images": sizes, "owner": {"display_name": "Me"}, "items": {"total": 0}},
+    {"name": "C", "uri": "spotify:playlist:3", "images": [img("p")], "owner": {"display_name": None}}]}, {"items": None}]
+devs = [{"devices": [{"id": "1", "name": "PC", "type": "Computer", "is_active": True}, {"id": None, "name": "x"},
+                     {"id": "2"}]}, {"devices": None}, {}]
+got = {"queue": [], "playlists": [], "devices": []}
+s.SpotifyWeb._run = lambda self: None
+s.SpotifyWeb._load_thumbs = lambda self, urls: None
+for r in queues:
+    web = s.SpotifyWeb({"client_id": "c", "refresh_token": "r"})
+    web._api = lambda path, *a, **k: r
+    web._fetch()
+    got["queue"].append([r, web.current, web.queue])
+for r in pages:
+    web._api = lambda path, *a, **k: r
+    web._fetch_playlists()
+    got["playlists"].append([r, web.playlists])
+for r in devs:
+    web._api = lambda path, *a, **k: r
+    got["devices"].append([r, web.devices()])
+put("spotify.json", got)
+
 # a token encrypted by Python's DPAPI code (fake value)
 put("dpapi_config.json", {"client_id": "x",
                           "refresh_token_enc": base64.b64encode(s._dpapi(b"secret-rt", True)).decode()})
