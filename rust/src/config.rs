@@ -7,6 +7,7 @@ use serde::Serialize;
 use serde_json::{Map, Value};
 use std::error::Error;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use windows::Win32::Foundation::{HLOCAL, LocalFree};
 use windows::Win32::Security::Cryptography::{
@@ -19,6 +20,8 @@ pub struct Config {
     path: PathBuf,
     map: Mutex<Map<String, Value>>,
     saving: Mutex<()>,
+    /// The last save failed.
+    unsaved: AtomicBool,
 }
 
 impl Config {
@@ -50,7 +53,7 @@ impl Config {
             }
         }
         let plain = enc.is_none() && token_of(&map).is_some();
-        let cfg = Config { path: path.into(), map: Mutex::new(map), saving: Mutex::new(()) };
+        let cfg = Config { path: path.into(), map: Mutex::new(map), saving: Mutex::new(()), unsaved: AtomicBool::new(false) };
         if plain {
             cfg.save(); // older versions stored it in plain text: encrypt it now
         }
@@ -81,8 +84,19 @@ impl Config {
         // held from the snapshot to the swap, so an older snapshot is never written last
         let _one = self.saving.lock().unwrap_or_else(|e| e.into_inner());
         let map = self.map().clone();
-        if let Err(e) = write(&self.path, map) {
+        let result = write(&self.path, map);
+        let again = self.unsaved.swap(result.is_err(), Ordering::Relaxed);
+        if let Err(e) = result
+            && !again
+        {
             log(&format!("could not save config: {e}"));
+        }
+    }
+
+    /// Try once more if the last save failed: a new login token must not get lost.
+    pub fn save_again(&self) {
+        if self.unsaved.load(Ordering::Relaxed) {
+            self.save();
         }
     }
 }

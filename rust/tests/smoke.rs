@@ -116,7 +116,7 @@ fn the_app_starts_draws_and_quits() {
         counts.push(handles());
     }
     // the first window with the keyboard costs a few handles once; after that all are given back
-    assert_eq!(counts[0], counts[1], "{counts:?}");
+    assert!((0..2).all(|i| counts[1][i] <= counts[0][i]), "{counts:?}"); // Windows may give one back later
     assert!(paths.last_track.exists() && paths.stats.exists());
     assert_eq!(std::fs::read_to_string(&paths.log).unwrap(), ""); // no error
 }

@@ -1767,3 +1767,39 @@ fn a_click_on_it_searches_the_song() {
     t.toast_event(100);
     assert_eq!(t.w().opened.len(), 1);
 }
+
+#[test]
+fn a_second_change_during_the_fade_keeps_the_bottom_edge() {
+    let (mut t, net) = online(json!({"list_tab": "stats", "x": 300, "y": 5000}), song("S", false));
+    t.pass(1.0);
+    let bottom = |t: &Test| t.w().at.1 + t.w().rows as i32;
+    let before = bottom(&t);
+    t.click_on(Hit::Tab(Tab::Lists)); // "Loading", which is smaller
+    t.pass(0.02);
+    http::until("the playlists", || net.count("/me/playlists") == 1);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    t.pass(1.0); // the rows came during the fade
+    assert_eq!((t.w().rows, bottom(&t)), (rows_body(3), before));
+    assert_eq!(t.cfg("y"), json!(t.w().at.1));
+}
+
+#[test]
+fn settings_that_could_not_be_saved_are_saved_later() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut t = start(json!({}), song("S", false));
+    t.app.config().save();
+    let path = t.dir.path().join("config.json");
+    let change = |t: &Test, value: i32| {
+        let lock = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        t.app.config().set("test", json!(value));
+        t.app.config().save();
+        drop(lock);
+        assert_ne!(read_json(&path).unwrap()["test"], json!(value));
+    };
+    change(&t, 1);
+    t.pass(6.0);
+    assert_eq!(read_json(&path).unwrap()["test"], json!(1));
+    change(&t, 2);
+    t.app.quit(t.now);
+    assert_eq!(read_json(&path).unwrap()["test"], json!(2));
+}

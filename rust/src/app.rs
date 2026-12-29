@@ -589,6 +589,7 @@ impl<D: Desktop> App<D> {
 
     /// Windows' light / dark setting and the wallpaper may have changed.
     fn look_around(&mut self) {
+        self.cfg.save_again();
         let light = is_light(&self.cfg, &self.d);
         if light != self.light {
             self.light = light;
@@ -760,11 +761,12 @@ impl<D: Desktop> App<D> {
         let h = self.card().1;
         let old = self.shown_h.replace(h);
         let Some(old) = old.filter(|old| *old != h && self.drag_window.is_none()) else { return };
-        let (x, y) = self.d.position();
+        let at = self.d.position();
+        let (x, y) = self.move_to.unwrap_or(at); // it may still wait for a cross-fade to end
         if let Some(m) = monitor_at((x + self.card().0 / 2, y + old / 2), &self.d.monitors()) {
             let (top, from_bottom) = grow(y, old, h, m.work);
             self.from_bottom = from_bottom;
-            self.move_to = (top != y).then_some((x, top));
+            self.move_to = ((x, top) != at).then_some((x, top));
         }
     }
 
@@ -1099,6 +1101,7 @@ impl<D: Desktop> App<D> {
     /// Before the program ends.
     pub fn quit(&mut self, now: f64) {
         self.stats.save(true);
+        self.cfg.save_again();
         // turned down right now: put the volume back
         if let Some(v) = self.cfg.get("vol_restore").and_then(|v| v.as_f64())
             && self.d.volume(now).is_some()

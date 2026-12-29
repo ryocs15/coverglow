@@ -484,3 +484,32 @@ fn a_page_instead_of_a_cover_is_not_kept() {
     assert!(w.cover("https://i.scdn.co/d").is_none());
     assert!(!cache_file(&dir.path().join("cache"), "covers", "https://i.scdn.co/d").exists());
 }
+
+#[test]
+fn a_queue_of_local_files_moves_on() {
+    let dir = tempdir().unwrap();
+    let first = Arc::new(Mutex::new(1));
+    let from = first.clone();
+    let (w, _) = web(dir.path(), move |r| {
+        if is_token(r) {
+            return token();
+        }
+        let file = |n: i32| json!({"type": "track", "id": null, "name": format!("File {n}"), "uri": format!("spotify:local:{n}")});
+        let n = *from.lock().unwrap();
+        ok(json!({"currently_playing": file(n - 1), "queue": [file(n), file(n + 1), file(n + 2)]}))
+    });
+    w.fetch().unwrap();
+    *first.lock().unwrap() = 2;
+    w.fetch().unwrap();
+    assert_eq!(names(&w).unwrap(), ["File 2", "File 3", "File 4"]);
+}
+
+#[test]
+fn a_refused_login_is_told_whoever_finds_out() {
+    let dir = tempdir().unwrap();
+    let w = Web::start(logged_in(dir.path()), FakeHttp::new(|_| status(400)), dir.path().join("cache"));
+    let before = w.version();
+    assert!(w.session().call(Method::Get, "/me", None).is_err()); // before the polling thread
+    assert!(!w.session().connected());
+    until("the news", || w.version() > before);
+}

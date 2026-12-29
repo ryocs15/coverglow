@@ -148,7 +148,7 @@ impl Web {
         let web = Web::new(cfg, http, cache);
         let (weak, wake) = (Arc::downgrade(&web), web.wake.clone());
         thread::spawn(move || {
-            let mut poll = Poll::default();
+            let (mut poll, mut connected) = (Poll::default(), true);
             loop {
                 let woken = wake.wait();
                 let Some(web) = weak.upgrade() else { return };
@@ -156,6 +156,11 @@ impl Web {
                     log(&line);
                 }
                 web.poll(&mut poll, woken);
+                // any request may find out that Spotify refuses the login
+                let now = web.session.connected();
+                if std::mem::replace(&mut connected, now) != now {
+                    web.changed();
+                }
             }
         });
         web
@@ -315,15 +320,17 @@ impl Web {
         let urls: Vec<_> = items.iter().filter_map(|i| i.url.clone()).collect();
         let mut s = self.state();
         s.current = Some(current);
-        let ids = |list: &[QueueItem]| list.iter().map(|i| i.id.clone()).collect::<Vec<_>>();
-        let same = s.queue.as_deref().is_some_and(|old| ids(old) == ids(&items));
-        if !same || s.error.is_some() || s.stale {
-            self.save(QUEUE_FILE, &items);
-            s.queue = Some(items);
+        // whole songs: local files have no id
+        let news = s.queue.as_ref() != Some(&items) || s.error.is_some() || s.stale;
+        if news {
+            s.queue = Some(items.clone());
             (s.stale, s.error) = (false, None);
             self.changed();
         }
         drop(s);
+        if news {
+            self.save(QUEUE_FILE, &items);
+        }
         if let Some(id) = id {
             self.check_liked(&id);
         }
@@ -331,8 +338,13 @@ impl Web {
         Ok(())
     }
 
+    /// Not while holding the state: the UI would wait for the disk.
     fn save(&self, name: &str, list: &impl Serialize) {
-        cache_write(&self.cache.join(name), &serde_json::to_vec(list).unwrap_or_default());
+        let path = self.cache.join(name);
+        cache_write(&path, &serde_json::to_vec(list).unwrap_or_default());
+        if !self.session.connected() {
+            let _ = fs::remove_file(path); // disconnected meanwhile
+        }
     }
 
     /// A song was picked from the queue: it and those before it leave the list at once.
@@ -386,10 +398,11 @@ impl Web {
             return; // disconnected meanwhile
         }
         let mut s = self.state();
+        let mut news = None;
         match result {
             Ok(list) => {
                 if s.playlists.as_ref() != Some(&list) {
-                    self.save(PLAYLISTS_FILE, &list);
+                    news = Some(list.clone());
                 }
                 s.playlists = Some(list);
                 s.playlists_failed = false;
@@ -404,6 +417,9 @@ impl Web {
         }
         drop(s);
         self.changed();
+        if let Some(list) = news {
+            self.save(PLAYLISTS_FILE, &list);
+        }
     }
 
     /// Play a playlist; if Spotify refuses (no Premium, no device), `take_refused` gives it back.
