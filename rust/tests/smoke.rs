@@ -179,5 +179,8 @@ fn the_app_starts_draws_and_quits() {
     // the first window with the keyboard costs a few handles once; after that all are given back
     assert!((0..2).all(|i| counts[1][i] <= counts[0][i]), "{counts:?}"); // Windows may give one back later
     assert!(paths.last_track.exists() && paths.stats.exists());
-    assert_eq!(std::fs::read_to_string(&paths.log).unwrap(), ""); // no error
+    let log = std::fs::read_to_string(&paths.log).unwrap();
+    // GitHub's PCs have no sound device
+    let errors: Vec<&str> = log.lines().filter(|l| !(l.contains("could not read audio sessions") && l.contains("0x80070490"))).collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }

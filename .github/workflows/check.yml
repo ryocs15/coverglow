@@ -24,6 +24,10 @@ jobs:
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
 
+      # The expected days of an import are in the developer's local time.
+      - name: Time zone
+        run: tzutil /s "Turkey Standard Time"
+
       # The skipped ones compare with pictures that rust/tools/golden_draw.py draws on the developer's PC (one, with a
       # login that only its Windows user can read).
       - name: Tests
