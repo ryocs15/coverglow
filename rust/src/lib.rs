@@ -2,3 +2,5 @@
 pub mod num;
 pub mod log;
 pub mod paths;
+pub mod config;
+pub mod store;
