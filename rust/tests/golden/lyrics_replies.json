@@ -1,0 +1,178 @@
+[
+ {
+  "song": [
+   "T",
+   "A, B",
+   "Album",
+   200.5
+  ],
+  "exact": {
+   "syncedLyrics": "[00:01.00]Hello\r\n[ar:x]\n[00:02.50]\n[00:04.00]World",
+   "plainLyrics": "x"
+  },
+  "search": null,
+  "asked": [
+   "/get?track_name=T&artist_name=A&album_name=Album&duration=200"
+  ],
+  "state": "ok",
+  "synced": true,
+  "lines": [
+   [
+    1.0,
+    "Hello"
+   ],
+   [
+    2.5,
+    ""
+   ],
+   [
+    4.0,
+    "World"
+   ]
+  ]
+ },
+ {
+  "song": [
+   "Şarkı",
+   "A",
+   "",
+   0
+  ],
+  "exact": null,
+  "search": [
+   {
+    "plainLyrics": "p"
+   },
+   {
+    "syncedLyrics": "[00:01.00]Hello\r\n[ar:x]\n[00:02.50]\n[00:04.00]World"
+   }
+  ],
+  "asked": [
+   "/get?track_name=%C5%9Eark%C4%B1&artist_name=A",
+   "/search?track_name=%C5%9Eark%C4%B1&artist_name=A"
+  ],
+  "state": "ok",
+  "synced": true,
+  "lines": [
+   [
+    1.0,
+    "Hello"
+   ],
+   [
+    2.5,
+    ""
+   ],
+   [
+    4.0,
+    "World"
+   ]
+  ]
+ },
+ {
+  "song": [
+   "T",
+   "A",
+   "Al",
+   61.5
+  ],
+  "exact": null,
+  "search": [
+   {
+    "plainLyrics": " one \r\n\ntwo\n"
+   }
+  ],
+  "asked": [
+   "/get?track_name=T&artist_name=A&album_name=Al&duration=62",
+   "/search?track_name=T&artist_name=A"
+  ],
+  "state": "ok",
+  "synced": false,
+  "lines": [
+   [
+    null,
+    "one"
+   ],
+   [
+    null,
+    ""
+   ],
+   [
+    null,
+    "two"
+   ]
+  ]
+ },
+ {
+  "song": [
+   "T",
+   "A",
+   "Al",
+   61
+  ],
+  "exact": null,
+  "search": [],
+  "asked": [
+   "/get?track_name=T&artist_name=A&album_name=Al&duration=61",
+   "/search?track_name=T&artist_name=A"
+  ],
+  "state": "none",
+  "synced": false,
+  "lines": []
+ },
+ {
+  "song": [
+   "T",
+   "A",
+   "Al",
+   61
+  ],
+  "exact": {
+   "instrumental": true,
+   "plainLyrics": "x"
+  },
+  "search": null,
+  "asked": [
+   "/get?track_name=T&artist_name=A&album_name=Al&duration=61"
+  ],
+  "state": "instr",
+  "synced": false,
+  "lines": []
+ },
+ {
+  "song": [
+   "T",
+   "A",
+   "Al",
+   61
+  ],
+  "exact": {
+   "syncedLyrics": null,
+   "plainLyrics": ""
+  },
+  "search": null,
+  "asked": [
+   "/get?track_name=T&artist_name=A&album_name=Al&duration=61"
+  ],
+  "state": "none",
+  "synced": false,
+  "lines": []
+ },
+ {
+  "song": [
+   "T",
+   "A",
+   "Al",
+   61
+  ],
+  "exact": {
+   "syncedLyrics": "no times"
+  },
+  "search": null,
+  "asked": [
+   "/get?track_name=T&artist_name=A&album_name=Al&duration=61"
+  ],
+  "state": "ok",
+  "synced": true,
+  "lines": []
+ }
+]

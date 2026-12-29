@@ -202,6 +202,33 @@ for r in devs:
     got["devices"].append([r, web.devices()])
 put("spotify.json", got)
 
+# lrclib's replies, and what the lyrics tab makes of them
+import urllib.error  # noqa: E402
+
+LRC = "[00:01.00]Hello\r\n[ar:x]\n[00:02.50]\n[00:04.00]World"
+cases = []
+for song, exact, search in [
+    (["T", "A, B", "Album", 200.5], {"syncedLyrics": LRC, "plainLyrics": "x"}, None),
+    (["Şarkı", "A", "", 0], None, [{"plainLyrics": "p"}, {"syncedLyrics": LRC}]),
+    (["T", "A", "Al", 61.5], None, [{"plainLyrics": " one \r\n\ntwo\n"}]),
+    (["T", "A", "Al", 61], None, []),
+    (["T", "A", "Al", 61], {"instrumental": True, "plainLyrics": "x"}, None),
+    (["T", "A", "Al", 61], {"syncedLyrics": None, "plainLyrics": ""}, None),
+    (["T", "A", "Al", 61], {"syncedLyrics": "no times"}, None),
+]:
+    ly, asked = s.Lyrics(), []
+
+    def get(path, params):
+        asked.append(path + "?" + urllib.parse.urlencode(params))
+        if path == "/get" and exact is None:
+            raise urllib.error.HTTPError("u", 404, "x", {}, None)
+        return exact if path == "/get" else search
+    ly._get, ly.key = get, tuple(song[:2])
+    ly._fetch(ly.key, song[2], song[3])
+    cases.append({"song": song, "exact": exact, "search": search, "asked": asked,
+                  "state": ly.state, "synced": ly.synced, "lines": ly.lines()})
+put("lyrics_replies.json", cases)
+
 # a token encrypted by Python's DPAPI code (fake value)
 put("dpapi_config.json", {"client_id": "x",
                           "refresh_token_enc": base64.b64encode(s._dpapi(b"secret-rt", True)).decode()})
