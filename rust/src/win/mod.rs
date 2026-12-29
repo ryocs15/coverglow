@@ -1,5 +1,6 @@
 //! Talking to Windows.
 
+pub mod ask;
 pub mod clipboard;
 pub mod desktop;
 pub mod dialog;

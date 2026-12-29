@@ -29,6 +29,7 @@ use crate::widget::{
     BAR_X0, BAR_X1, Background, CARD_R, Hit, HitBox, LAM, Look, MINI_H, Message, Song, Strip, TOTAL_H, Track, View, W, Widget,
 };
 use crate::web::Settings;
+use crate::win::ask::{Answer, Ask};
 use crate::win::desktop::{Monitor, Rect, keep_visible, monitor_at};
 use crate::win::spotify::search_links;
 use crate::win::window::Event;
@@ -72,6 +73,10 @@ pub trait Desktop {
     fn field_text(&mut self, kind: Kind) -> String;
     /// Give the keyboard to the field, or to the rest of the window.
     fn focus_field(&mut self, kind: Kind, on: bool);
+    /// Show one of Windows' own dialogs; the last one was answered before.
+    fn ask(&mut self, question: Ask);
+    /// None: not answered yet.
+    fn answer(&mut self) -> Option<Answer>;
     fn menu_has_focus(&self) -> bool;
     /// The mouse on the screen, and whether its left or right button is down.
     fn cursor(&self) -> (i32, i32);
@@ -226,6 +231,7 @@ pub struct App<D> {
     scrolling: Option<(String, f64, i32)>,
     menu: Option<menu::Menu>,
     dialogs: Vec<dialog::Open>,
+    asked: Option<dialog::Asked>,
     /// Programs with sound when the menu's page about them was drawn.
     sounding: Vec<String>,
 
@@ -359,6 +365,7 @@ impl<D: Desktop> App<D> {
             scrolling: None,
             menu: None,
             dialogs: Vec::new(),
+            asked: None,
             sounding: Vec::new(),
             last_tick: now,
             last_saved: 0.0,
@@ -514,6 +521,7 @@ impl<D: Desktop> App<D> {
         self.remember_song(now, pos, end);
         self.toast_song(now);
         self.follow_login(now);
+        self.follow_question();
         self.remember_last_year(now, playing);
         self.follow_volume(now, playing);
 

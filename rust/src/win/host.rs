@@ -2,7 +2,9 @@
 
 use super::desktop::{self, Monitor, Rect, Wallpaper};
 use super::{clipboard, hotkeys, spotify};
+use super::ask::{self, Answer, Ask};
 use super::dialog::DialogWindow;
+use crate::job::Job;
 use crate::dialog::{Field, Kind as DialogKind};
 use super::window::{Kind, LayeredWindow, next_event};
 use crate::app::{App, Desktop, Pane, window_size};
@@ -28,13 +30,14 @@ pub struct Host {
     media: Media,
     volume: AppVolume<CoreAudio>,
     wallpaper: Wallpaper,
+    question: Option<Job<Answer>>,
 }
 
 impl Host {
     pub fn new(media: Media, dpi: f64) -> Result<Host> {
         let (w, h) = window_size(dpi);
         let window = LayeredWindow::new("Coverglow", Kind::Desktop, w, h)?;
-        Ok(Host { window, menu: None, toast: None, dialogs: Vec::new(), media, volume: AppVolume::new(CoreAudio), wallpaper: Wallpaper::default() })
+        Ok(Host { window, menu: None, toast: None, dialogs: Vec::new(), media, volume: AppVolume::new(CoreAudio), wallpaper: Wallpaper::default(), question: None })
     }
 }
 
@@ -277,6 +280,19 @@ impl Desktop for Host {
 
     fn focus_field(&mut self, kind: DialogKind, on: bool) {
         self.dialog(kind).into_iter().for_each(|w| w.focus_field(on));
+    }
+
+    fn ask(&mut self, question: Ask) {
+        // over its window, which is always on top and would hide it; the widget lies below everything
+        let over = matches!(question, Ask::SaveFile { .. }).then_some(DialogKind::Recap);
+        let over = over.and_then(|kind| self.dialog(kind)).map(|w| w.hwnd());
+        self.question = Some(ask::start(question, over));
+    }
+
+    fn answer(&mut self) -> Option<Answer> {
+        let answer = self.question.as_ref()?.take()?;
+        self.question = None;
+        Some(answer.unwrap_or(Answer::No))
     }
 
     fn menu_has_focus(&self) -> bool {

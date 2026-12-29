@@ -34,6 +34,8 @@ pub fn hit(v: &Value) -> Option<Hit> {
         "lo+" => Hit::Later,
         "sup" => Hit::PeriodUp,
         "sly" => Hit::LastYear,
+        "shist" => Hit::SearchHistory,
+        "swrap" => Hit::Recap,
         other => {
             if let Some(tab) = other.strip_prefix("tab_") {
                 return Some(Hit::Tab(Tab::from_config(tab)));

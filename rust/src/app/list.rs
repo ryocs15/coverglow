@@ -315,7 +315,7 @@ impl<D: Desktop> App<D> {
         })
     }
 
-    fn stats_view(&mut self) -> Rc<StatsView> {
+    pub(super) fn stats_view(&mut self) -> Rc<StatsView> {
         let (lang, today) = (self.look().lang, Local::now().date_naive());
         let (period, top) = (self.period(), Top::from_config(&text(&self.cfg, "stats_list")));
         let key = (period, top, lang, today, self.minute());
@@ -403,6 +403,7 @@ impl<D: Desktop> App<D> {
                 };
                 self.search(&query.unwrap_or_default());
             }
+            Hit::Recap => self.open_recap(),
             Hit::LastYear => {
                 let (live, imported) = (&self.stats.file.days, &self.lists.imported);
                 let song = last_year_today(live, imported, Local::now().date_naive());

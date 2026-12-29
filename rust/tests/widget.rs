@@ -5,7 +5,8 @@ mod states;
 use common::Fixture;
 use coverglow::draw::image::{Image, Rgba};
 use coverglow::widget::{HitBox, Body, ListRow, ListView, Hit, LyricsView, StatsView, Tab, Thumb, Top, View, Widget};
-use coverglow::summary::{Bar, Period, Summary};
+use coverglow::dialog::recap::shrink;
+use coverglow::summary::{Bar, Period, Summary, YearData};
 use serde_json::{Value, json};
 use states::{hit, text, widget};
 use std::path::Path;
@@ -125,10 +126,7 @@ fn compare_card(w: &mut Widget, f: &Fixture, c: &Value, list: &ListView, hover: 
         save(c, "list", &base);
         return Err(diff);
     }
-    // these two open windows that come later
-    let later = |h: &Value| h[0] == "shist" || h[0] == "swrap";
-    let want: Vec<_> = c["hits"].as_array().unwrap().iter().filter(|h| !later(h)).cloned().collect();
-    same_hits(&hits, &want.into())
+    same_hits(&hits, &c["hits"])
 }
 
 fn check_stats(w: &mut Widget, f: &Fixture, c: &Value) -> Result<(), String> {
@@ -224,4 +222,32 @@ fn an_impossible_progress_does_not_crash() {
     let (empty, full) = (strip(0.0), strip(1.0));
     assert!(strip(f64::INFINITY) == full && strip(7.0) == full && strip(-3.0) == empty);
     strip(f64::NAN);
+}
+
+#[test]
+fn the_recap_matches_python() {
+    let f = common::fixture("recap");
+    let one = |c: &Value| {
+        fn get<T: serde::de::DeserializeOwned>(v: &Value) -> T {
+            serde_json::from_value(v.clone()).unwrap()
+        }
+        let mut w = states::widget();
+        w.set_look(states::look(&c["look"]));
+        w.set_cover(Some(f.image(&c["cover"])));
+        let d = &c["data"];
+        let data = YearData {
+            total: d["total"].as_f64().unwrap(),
+            plays: get(&d["plays"]),
+            months: get(&d["months"]),
+            weekdays: get(&d["wdays"]),
+            hours: get(&d["hours"]),
+            streak: get(&d["streak"]),
+            artists: get(&d["artists"]),
+            songs: get(&d["tracks"]),
+        };
+        let got = w.recap(2025, &data);
+        assert_eq!(f.diff(&got, &c["out"]), None, "{:.300}", c.to_string());
+        assert_eq!(f.diff(&shrink(&got), &c["small"]), None, "small {:.300}", c.to_string());
+    };
+    std::thread::scope(|s| f.cases.chunks(3).for_each(|part| _ = s.spawn(move || part.iter().for_each(one))));
 }

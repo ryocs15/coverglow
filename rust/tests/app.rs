@@ -15,6 +15,7 @@ use coverglow::app::dialog::Open;
 use coverglow::dialog::alarm::Spot;
 use coverglow::dialog::{Dialog, Field, Kind};
 use coverglow::palette::Rgb as Color;
+use coverglow::win::ask::{Answer, Ask};
 use coverglow::win::hotkeys::Shortcut;
 use coverglow::win::window::{Event, Key};
 use coverglow::net::{Http, Method, Net, Request};
@@ -54,6 +55,8 @@ struct World {
     toast: Option<ToastWindow>,
     dialogs: HashMap<Kind, DialogWindow>,
     raised: u32,
+    asked: Vec<Ask>,
+    answer: Option<Answer>,
     /// A game or film in front, and whether it shows the mouse.
     fullscreen: Option<Rect>,
     mouse_hidden: bool,
@@ -159,6 +162,12 @@ impl Desktop for Fake {
     }
     fn focus_field(&mut self, kind: Kind, on: bool) {
         self.0.borrow_mut().dialogs.get_mut(&kind).unwrap().in_field = on;
+    }
+    fn ask(&mut self, question: Ask) {
+        self.0.borrow_mut().asked.push(question);
+    }
+    fn answer(&mut self) -> Option<Answer> {
+        self.0.borrow_mut().answer.take()
     }
     fn menu_has_focus(&self) -> bool {
         !self.0.borrow().menu_lost_focus
@@ -1581,6 +1590,81 @@ fn opening_a_bar_and_going_up() {
     assert_eq!(period(&t), format!("y{year}"));
     t.click_on(Hit::PeriodUp);
     assert_eq!(period(&t), "all");
+}
+
+/// The Stats tab with an opened year, and that year.
+fn opened_year() -> (Test, i32) {
+    let dir = tempfile::tempdir().unwrap();
+    let year = chrono::Datelike::year(&chrono::Local::now()) - 1;
+    let day = json!({"sec": 100.0, "plays": 1, "artists": {"A": 100.0}, "tracks": {"T\tA": 100.0}});
+    let stats = json!({"days": {format!("{year}-03-05"): day}});
+    std::fs::write(dir.path().join("stats.json"), stats.to_string()).unwrap();
+    let cfg = json!({"show_queue": true, "list_tab": "stats", "stats_period": format!("y{year}")});
+    let mut t = start_in(dir, cfg, song("S", false));
+    t.pass(1.0);
+    (t, year)
+}
+
+#[test]
+fn the_yearly_box_opens_the_recap() {
+    let (mut t, year) = opened_year();
+    t.click_on(Hit::Recap);
+    assert_eq!(t.w().dialogs[&Kind::Recap].title, format!("{year} Recap"));
+    let first = t.w().dialogs[&Kind::Recap].size;
+    assert!(first.1 > 720 && first.1 < 850, "{first:?}");
+    t.click_on(Hit::Recap);
+    assert_eq!(t.w().raised, 1);
+    t.dialog_event(Kind::Recap, Event::Key(Key::Escape));
+    assert!(!t.is_open(Kind::Recap));
+}
+
+#[test]
+fn copying_says_so_only_if_it_worked() {
+    for fails in [true, false] {
+        let (mut t, _) = opened_year();
+        t.set().copying_fails = fails;
+        t.click_on(Hit::Recap);
+        t.press(Kind::Recap, &en("wr_copy"));
+        assert_eq!(t.says(Kind::Recap, &en("wr_copied")), !fails);
+        assert_eq!(t.w().copied.len(), 1);
+    }
+}
+
+#[test]
+fn the_saved_recap_is_named() {
+    let (mut t, year) = opened_year();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("şarkı.png");
+    t.click_on(Hit::Recap);
+    t.press(Kind::Recap, &en("wr_save"));
+    t.press(Kind::Recap, &en("wr_save")); // one question at a time
+    assert_eq!(t.w().asked, [Ask::SaveFile { name: format!("spotify-{year}.png") }]);
+    t.set().answer = Some(Answer::Files(vec![])); // cancelled
+    t.pass(1.0);
+    assert!(!t.says(Kind::Recap, "✓"));
+    t.press(Kind::Recap, &en("wr_save"));
+    t.set().answer = Some(Answer::Files(vec![path.clone()]));
+    t.pass(1.0);
+    assert!(t.says(Kind::Recap, "✓ şarkı.png"));
+    assert_eq!(coverglow::picture::decode_file(&path).unwrap().w, 840);
+}
+
+#[test]
+fn a_failed_recap_save_says_so() {
+    let (mut t, _) = opened_year();
+    let dir = tempfile::tempdir().unwrap();
+    t.click_on(Hit::Recap);
+    t.press(Kind::Recap, &en("wr_save"));
+    t.set().answer = Some(Answer::Files(vec![dir.path().join("no folder/x.png")]));
+    t.pass(1.0);
+    let status = t.dialog(Kind::Recap).texts().join(" ");
+    assert!(status.contains("0x80070003") && !status.contains('✓'), "{status}");
+    // the window was closed while the user looked for a place
+    t.press(Kind::Recap, &en("wr_save"));
+    t.dialog_event(Kind::Recap, Event::Close);
+    t.set().answer = Some(Answer::Files(vec![dir.path().join("late.png")]));
+    t.pass(1.0);
+    assert!(!dir.path().join("late.png").exists());
 }
 
 #[test]

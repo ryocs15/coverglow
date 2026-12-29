@@ -1135,7 +1135,7 @@ def stats_states():
               (("7", "artists"), ("all", "hours"), ("all", "tracks"), ("30", "artists"))}
     kinds |= {f"hover {h}": {"hover": h} for h in ("sp_7", "sp_30", "sly", "sl_hours", "sl_artists", "sr0", "sr2", "sb3")}
     kinds |= {f"hover {h} all": {"hover": h, "period": "all"} for h in ("sb0", "sb2", "sp_7")}
-    kinds |= {"hover sup": {"hover": "sup", "period": "y2025"}, "hover sup month": {"hover": "sup", "period": "m2025-02"}}
+    kinds |= {"hover sup": {"hover": "sup", "period": "y2025"}, "hover swrap": {"hover": "swrap", "period": "y2025"}, "hover shist": {"hover": "shist"}, "hover sup month": {"hover": "sup", "period": "m2025-02"}}
     out = []
 
     def add(name, look, state):
@@ -1205,6 +1205,34 @@ def stats_card(px):
         out.append({"name": name, "look": look, "view": VIEW, "strip": STRIP, "song": SONGS["plain"], "cover": cover_at, "behind": behind[sc][1],
                     "size": size, "hits": hits, "stats": st, "sum": sm, "last_year": last_year and last_year[0],
                     "since": [a._since(n) for n, _ in sm["top_a"]], "height": a.content_h, "box": box, "out": px.add(base.crop(box))})
+    a.root.destroy()
+    return out
+
+
+@part
+def recap(px):
+    """The yearly recap, and its smaller picture for the window."""
+    rnd, app, out = random.Random(24), WidgetApp(), []
+    a, cover = app.a, abstract_cover(rnd, 100, 4)
+    cover_at = px.add(cover)
+    long = "A Very Long Title That Never Ends (Remastered 2011) [Live] \tÇeşitli Sanatçılar ve Dostları Orkestrası"
+    full = {"total": 1234567.0, "plays": 12345, "months": [float(i * 7 % 12) for i in range(12)], "wdays": [3.0, 9.0, 9.0, 1.0, 0.0, 2.0, 5.0],
+            "hours": [float(i * 5 % 24) for i in range(24)], "streak": 41,
+            "artists": [("Çeşitli Sanatçılar, İnci & Gökçe ve Dostları Orkestrası", 90000.0), ("東京事変", 80000.0), ("A", 7000.0), ("🌊", 600.0), ("Last", 59.0)],
+            "tracks": [(long, 5000.0), ("夜明けのうた\t星野", 4000.0), ("No artist\t", 300.0), ("Short\tA", 200.0), ("Fifty Characters Of A Title Here Now\tSomebody", 59.0)]}
+    few = {"total": 61.0, "plays": 1, "months": [0.0] * 11 + [61.0], "wdays": [0.0] * 6 + [61.0], "hours": [0.0] * 24, "streak": 1,
+           "artists": [("A", 61.0)], "tracks": [("T\tA", 61.0), ("U\tB", 60.0)]}
+    none = {"total": 0, "plays": 0, "months": [0.0] * 12, "wdays": [0.0] * 7, "hours": [0.0] * 24, "streak": 0, "artists": [], "tracks": []}
+    for ui in ("material", "shadcn", "neu"):
+        for light, lang, data in ((False, "en", full), (True, "tr", full), (True, "en", few), (False, "tr", none)):
+            look = LOOK | {"ui": ui, "light": light, "lang": lang, "scale": 0.85}
+            app.set(look, VIEW, STRIP, cover, None)
+            a._render_base(True, [], None)
+            a._year_data = lambda year: data
+            img = a._render_recap(2025)
+            sc = 720 / img.height
+            small = img.resize((round(img.width * sc), 720), s.Image.Resampling.LANCZOS)
+            out.append({"look": look, "cover": cover_at, "data": data, "out": px.add(img), "small": px.add(small)})
     a.root.destroy()
     return out
 

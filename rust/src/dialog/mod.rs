@@ -2,6 +2,7 @@
 
 pub mod alarm;
 pub mod connect;
+pub mod recap;
 pub mod sheet;
 
 use crate::draw::image::Rgba;
@@ -26,6 +27,7 @@ fn inside([x0, y0, x1, y1]: Area, x: i32, y: i32) -> bool {
 pub enum Kind {
     Alarm,
     Connect,
+    Recap,
 }
 
 /// What only the app can do.
@@ -38,6 +40,8 @@ pub enum Deed {
     CopyRedirect,
     /// Open Spotify's page for developers.
     Dashboard,
+    CopyRecap,
+    SaveRecap,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

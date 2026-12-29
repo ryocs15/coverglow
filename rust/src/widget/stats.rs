@@ -88,7 +88,10 @@ impl Widget {
             x += w + 4.0;
         }
         let Some(title) = &st.sum.title else {
-            // search in the history: comes with its window
+            if hover == Some(Hit::SearchHistory) {
+                self.painter.rr(&mut c.img, self.circle(W - 30.0, y, 14.0), self.pal["on_surface"], 22);
+            }
+            c.hit(Hit::SearchHistory, W - 45.0, y - 15.0, W - 15.0, y + 15.0);
             return self.icon(&mut c.img, W - 30.0, y, SEARCH, 13, self.pal["on_surface_variant"]);
         };
         // an opened year or month: a click goes one level up
@@ -119,14 +122,11 @@ impl Widget {
             };
             if let Some((value, label)) = special {
                 let on = self.pal["on_primary_container"];
-                let last_year = st.period == Period::Week;
-                let over = last_year && hover == Some(Hit::LastYear);
-                let color = mix(self.pal["primary_container"], on, if over { 0.12 } else { 0.0 });
+                let hit = if st.period == Period::Week { Hit::LastYear } else { Hit::Recap };
+                let color = mix(self.pal["primary_container"], on, if hover == Some(hit) { 0.12 } else { 0.0 });
                 self.painter.rr(&mut c.img, box_, color, 255);
                 self.tile_text(&mut c.img, (x, y, w), (&value, on), (&label, on));
-                if last_year {
-                    c.hit(Hit::LastYear, x, y, x + w, y + 52.0);
-                }
+                c.hit(hit, x, y, x + w, y + 52.0);
                 continue;
             }
             if self.look.background == Background::Solid {

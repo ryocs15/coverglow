@@ -6,6 +6,7 @@ mod list;
 mod lyrics;
 mod mini;
 mod normal;
+mod recap;
 mod share;
 mod stats;
 mod toast;
@@ -105,6 +106,10 @@ pub enum Hit {
     TopRow(usize),
     /// The most played song on this day last year.
     LastYear,
+    /// Search in the listening history.
+    SearchHistory,
+    /// The summary of the opened year.
+    Recap,
 }
 
 /// A clickable area in logical pixels.

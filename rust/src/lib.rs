@@ -15,6 +15,7 @@ pub mod stats;
 pub mod summary;
 pub mod history;
 pub mod index;
+pub mod job;
 pub mod import;
 pub mod dialog;
 pub mod draw;

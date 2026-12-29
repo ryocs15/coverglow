@@ -27,7 +27,7 @@ pub fn decode_file(path: &Path) -> Option<Rgb> {
 /// Save a picture as PNG.
 pub fn write_png(path: &Path, img: &Rgb) -> std::io::Result<()> {
     com(COINIT_APARTMENTTHREADED);
-    try_write(path, img).map_err(|e| std::io::Error::other(format!("{e:?}")))
+    try_write(path, img).map_err(|e| std::io::Error::other(e.to_string()))
 }
 
 /// A picture as a JPEG file; None if Windows can't make it.

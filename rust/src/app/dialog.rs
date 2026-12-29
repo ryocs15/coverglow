@@ -3,15 +3,26 @@
 use super::{App, Desktop, Pane, text};
 use crate::dialog::alarm::AlarmDialog;
 use crate::dialog::connect::ConnectDialog;
+use crate::dialog::recap::RecapDialog;
 use crate::dialog::{Deed, Dialog, Kind, Outcome};
 use crate::palette::Palette;
+use crate::picture::write_png;
+use crate::summary::{Period, year_data};
 use crate::web::REDIRECT_URI;
 use crate::widget::{Look, scheme};
+use crate::win::ask::{Answer, Ask};
 use crate::win::window::Event;
 
 pub enum Open {
     Alarm(AlarmDialog),
     Connect(ConnectDialog),
+    Recap(RecapDialog),
+}
+
+/// What a question to the user was about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Asked {
+    SaveRecap,
 }
 
 impl Open {
@@ -19,6 +30,7 @@ impl Open {
         match self {
             Open::Alarm(_) => Kind::Alarm,
             Open::Connect(_) => Kind::Connect,
+            Open::Recap(_) => Kind::Recap,
         }
     }
 
@@ -26,6 +38,7 @@ impl Open {
         match self {
             Open::Alarm(d) => d,
             Open::Connect(d) => d,
+            Open::Recap(d) => d,
         }
     }
 
@@ -33,6 +46,7 @@ impl Open {
         match self {
             Open::Alarm(d) => d,
             Open::Connect(d) => d,
+            Open::Recap(d) => d,
         }
     }
 }
@@ -94,6 +108,52 @@ impl<D: Desktop> App<D> {
         d.tell(status);
         close_at.into_iter().for_each(|t| d.close_at(t));
         self.redraw_dialog(Kind::Connect);
+    }
+
+    pub(super) fn open_recap(&mut self) {
+        let Period::Year(year) = self.stats_view().period else { return };
+        if self.raised(Kind::Recap) {
+            return;
+        }
+        let data = year_data(&self.stats.file.days, &self.lists.imported, year);
+        let ((look, pal), picture) = (self.dialog_colors(), self.widget.recap(year, &data));
+        self.open(Open::Recap(RecapDialog::new(&look, pal, self.dpi, year, picture)), "");
+    }
+
+    fn recap(&mut self) -> Option<&mut RecapDialog> {
+        self.dialogs.iter_mut().find_map(|d| if let Open::Recap(d) = d { Some(d) } else { None })
+    }
+
+    fn tell_recap(&mut self, status: String) {
+        if let Some(d) = self.recap() {
+            d.tell(status);
+            self.redraw_dialog(Kind::Recap);
+        }
+    }
+
+    /// Ask the user; unless there is a question already.
+    fn ask(&mut self, about: Asked, question: Ask) {
+        if self.asked.is_none() {
+            self.asked = Some(about);
+            self.d.ask(question);
+        }
+    }
+
+    /// Each tick: did the user answer?
+    pub(super) fn follow_question(&mut self) {
+        if self.asked.is_none() {
+            return;
+        }
+        let Some(answer) = self.d.answer() else { return };
+        match (self.asked.take(), answer) {
+            (Some(Asked::SaveRecap), Answer::Files(files)) => {
+                let (Some(path), Some(d)) = (files.first(), self.recap()) else { return };
+                let name = path.file_name().unwrap_or_default().to_string_lossy();
+                let status = write_png(path, &d.picture).map_or_else(|e| e.to_string(), |_| format!("✓ {name}"));
+                self.tell_recap(status);
+            }
+            _ => {}
+        }
     }
 
     pub(super) fn close_dialog(&mut self, kind: Kind) {
@@ -170,6 +230,17 @@ impl<D: Desktop> App<D> {
             Deed::CopyRedirect => {
                 if self.d.copy_text(REDIRECT_URI) {
                     self.tell_connect(self.t("dlg_copied"), None);
+                }
+            }
+            Deed::CopyRecap => {
+                let Some(img) = self.recap().map(|d| d.picture.clone()) else { return };
+                if self.d.copy_picture(&img) {
+                    self.tell_recap(self.t("wr_copied"));
+                }
+            }
+            Deed::SaveRecap => {
+                if let Some(year) = self.recap().map(|d| d.year) {
+                    self.ask(Asked::SaveRecap, Ask::SaveFile { name: format!("spotify-{year}.png") });
                 }
             }
             Deed::Dashboard => self.d.open_url("https://developer.spotify.com/dashboard"),
