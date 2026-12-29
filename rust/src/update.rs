@@ -71,12 +71,20 @@ pub fn download_update(http: &dyn Http, u: &Update, folder: &Path) -> IoResult<P
     Ok(path)
 }
 
-/// Silent install over this copy: same folder, same scope (per-user installs live under
-/// %LOCALAPPDATA%; anything else is an all-users install and asks for admin rights as before).
-pub fn installer_args(path: &str, app_dir: &str, local_appdata: Option<&str>) -> Vec<String> {
-    let norm = |p: &str| p.replace('/', "\\").to_lowercase();
-    let local = norm(local_appdata.unwrap_or(""));
-    let per_user = !local.is_empty() && norm(app_dir).starts_with(&local);
+/// Where the installer notes a per-user install (under HKEY_CURRENT_USER); the name is AppId in Coverglow.iss.
+pub const INSTALL_KEY: &str =
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{52846197-9AA4-4AF0-962C-FC389C3B927B}_is1";
+
+/// Was it installed for this user only? Such installs live under %LOCALAPPDATA%, or in a folder the
+/// user picked: `noted` is the one in INSTALL_KEY. Any other is for all users, and needs admin rights.
+pub fn is_per_user(app_dir: &str, local_appdata: Option<&str>, noted: Option<&str>) -> bool {
+    let norm = |p: &str| p.replace('/', "\\").trim_end_matches('\\').to_lowercase();
+    let (dir, local) = (norm(app_dir), norm(local_appdata.unwrap_or("")));
+    !local.is_empty() && dir.starts_with(&local) || noted.is_some_and(|n| norm(n) == dir)
+}
+
+/// Silent install over this copy: same folder, same scope.
+pub fn installer_args(path: &str, app_dir: &str, per_user: bool) -> Vec<String> {
     let scope = if per_user { "/CURRENTUSER" } else { "/ALLUSERS" };
     let dir = format!("/DIR={app_dir}");
     [path, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", scope, &dir, "/RELAUNCH=1"]

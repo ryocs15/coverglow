@@ -7,7 +7,8 @@ use super::dialog::DialogWindow;
 use crate::job::Job;
 use crate::dialog::{Field, Kind as DialogKind};
 use super::window::{Kind, LayeredWindow, next_event};
-use crate::app::{App, Desktop, Pane, window_size};
+use crate::app::{App, Desktop, Installed, Pane, window_size};
+use crate::update::{INSTALL_KEY, is_per_user};
 use crate::draw::image::{Rgb, Rgba};
 use crate::log::{log, monotonic};
 use crate::media::{Command, Media};
@@ -17,7 +18,7 @@ use crate::player::TrackState;
 use crate::sound::Clock;
 use crate::volume::{AppVolume, CoreAudio};
 use std::os::windows::process::CommandExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Threading::DETACHED_PROCESS;
@@ -301,9 +302,12 @@ impl Desktop for Host {
         Some(answer.unwrap_or(Answer::No))
     }
 
-    fn installed(&self) -> Option<PathBuf> {
+    fn installed(&self) -> Option<Installed> {
         let exe = std::env::current_exe().ok().filter(|_| cfg!(feature = "real-data"))?;
-        exe.parent().map(Path::to_path_buf)
+        let folder = exe.parent()?.to_path_buf();
+        let (local, noted) = (std::env::var("LOCALAPPDATA").ok(), startup::read(INSTALL_KEY, "InstallLocation"));
+        let per_user = is_per_user(&folder.to_string_lossy(), local.as_deref(), noted.as_deref());
+        Some(Installed { folder, per_user })
     }
 
     fn run_installer(&mut self, args: &[String]) -> std::io::Result<()> {

@@ -45,6 +45,7 @@ fn version_compare_and_installer_in_sync() {
     assert!(version_tuple("v1.10.0") > version_tuple("1.9.3"));
     let read = |name: &str| std::fs::read_to_string(name).unwrap();
     assert!(read("../Coverglow.iss").contains(&format!("#define AppVersion \"{APP_VERSION}\"")), "bump AppVersion in Coverglow.iss");
+    assert!(read("../Coverglow.iss").contains(&format!("AppId={{{}", INSTALL_KEY.rsplit('\\').next().unwrap().trim_end_matches("_is1"))));
     // the exe's own version: twice as numbers, twice as text
     let (rc, numbers) = (read("coverglow.rc"), format!("VERSION {},0", APP_VERSION.replace('.', ",")));
     assert_eq!([rc.matches(&numbers).count(), rc.matches(&format!("Version\", \"{APP_VERSION}\"")).count()], [2, 2], "bump coverglow.rc");
@@ -53,15 +54,23 @@ fn version_compare_and_installer_in_sync() {
 #[test]
 fn silent_install_keeps_the_folder_and_scope() {
     let local = Some(r"C:\Users\Ada\AppData\Local");
-    let has = |args: &[String], a: &str| args.iter().any(|x| x == a);
     let mine = r"c:\users\ada\appdata\local\Programs\Coverglow"; // other letter case than LOCALAPPDATA
-    let per_user = installer_args("setup.exe", mine, local);
-    assert!(has(&per_user, "/CURRENTUSER") && has(&per_user, &format!("/DIR={mine}")));
+    assert!(is_per_user(mine, local, None));
     let shared = r"C:\Program Files\Coverglow";
-    let all = installer_args("setup.exe", shared, local);
-    assert!(has(&all, "/ALLUSERS") && has(&all, &format!("/DIR={shared}")));
-    assert!(all[0] == "setup.exe" && has(&all, "/VERYSILENT") && has(&all, "/RELAUNCH=1"));
-    assert!(has(&installer_args("setup.exe", r"C:\Coverglow", None), "/ALLUSERS")); // no LOCALAPPDATA
+    assert!(!is_per_user(shared, local, None));
+    assert!(!is_per_user(r"C:\Coverglow", None, None)); // no LOCALAPPDATA
+    // a folder the user picked: the installer noted for this user where it is
+    let picked = r"D:\Apps\Coverglow";
+    assert!(is_per_user(picked, local, Some(r"D:\apps\Coverglow\")));
+    assert!(!is_per_user(shared, local, Some(r"D:\Apps\Coverglow\"))); // another copy
+    assert!(!is_per_user(picked, local, Some("")));
+
+    let args = |per_user| installer_args("setup.exe", picked, per_user);
+    let has = |args: &[String], a: &str| args.iter().any(|x| x == a);
+    assert!(has(&args(true), "/CURRENTUSER") && has(&args(false), "/ALLUSERS"));
+    for all in [args(true), args(false)] {
+        assert!(all[0] == "setup.exe" && has(&all, "/VERYSILENT") && has(&all, "/RELAUNCH=1") && has(&all, r"/DIR=D:\Apps\Coverglow"));
+    }
 }
 
 #[test]

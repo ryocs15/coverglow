@@ -98,6 +98,11 @@ pub struct Net(Agent);
 
 impl Net {
     pub fn new() -> Net {
+        Net::with_patience(Duration::from_secs(30))
+    }
+
+    /// silence: give up when nothing arrives for this long, however much time the request has.
+    pub fn with_patience(silence: Duration) -> Net {
         // Windows' own TLS, certificates and proxy settings
         let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
         let agent = Agent::config_builder()
@@ -105,6 +110,7 @@ impl Net {
             .http_status_as_error(false)
             .user_agent(format!("Coverglow/{APP_VERSION}"))
             .accept_encoding("gzip")
+            .timeout_per_read(Some(silence))
             .build();
         Net(agent.new_agent())
     }

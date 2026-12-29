@@ -2,7 +2,7 @@ mod common;
 #[path = "common/http.rs"]
 mod http;
 
-use coverglow::app::{App, Desktop, Pane, grow};
+use coverglow::app::{App, Desktop, Installed, Pane, grow};
 use coverglow::config::Config;
 use coverglow::draw::image::{Rgb, Rgba};
 use coverglow::media::Command;
@@ -181,8 +181,9 @@ impl Desktop for Fake {
     fn answer(&mut self) -> Option<Answer> {
         self.0.borrow_mut().answer.take()
     }
-    fn installed(&self) -> Option<std::path::PathBuf> {
-        self.0.borrow().installed.clone()
+    fn installed(&self) -> Option<Installed> {
+        let folder = self.0.borrow().installed.clone()?;
+        Some(Installed { folder, per_user: true })
     }
     fn run_installer(&mut self, args: &[String]) -> std::io::Result<()> {
         let mut w = self.0.borrow_mut();
@@ -2550,7 +2551,7 @@ fn a_click_installs_the_update() {
     let (args, config, stats) = t.w().installs[0].clone();
     assert_eq!(args[0], file.to_str().unwrap());
     assert_eq!(std::fs::read(&file).unwrap(), b"installer");
-    for arg in ["/VERYSILENT", "/RELAUNCH=1", r"/DIR=C:\Apps\Coverglow", "/ALLUSERS"] {
+    for arg in ["/VERYSILENT", "/RELAUNCH=1", r"/DIR=C:\Apps\Coverglow", "/CURRENTUSER"] {
         assert!(args.iter().any(|a| a == arg), "{arg} in {args:?}");
     }
     // everything_is_saved_before_the_installer_starts: it ends the app by force

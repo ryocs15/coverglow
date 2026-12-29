@@ -1,6 +1,6 @@
 //! Newer versions: looking for one, showing it in the menu, and installing it over this one.
 
-use super::{App, Desktop};
+use super::{App, Desktop, Installed};
 use crate::job::Job;
 use crate::log::log;
 use crate::menu::icon;
@@ -34,19 +34,18 @@ impl Updates {
 impl<D: Desktop> App<D> {
     /// Each tick: is there a newer version, and is it downloaded? Only the installed app can be updated.
     pub(super) fn follow_update(&mut self, now: f64) {
-        let Some(folder) = self.d.installed() else { return };
         if let Some(result) = self.updates.downloading.as_ref().and_then(Job::take) {
             self.updates.downloading = None;
-            match result {
-                Some(Ok(installer)) => self.run_installer(&installer, &folder, now),
-                failed => self.update_failed("download", failed.and_then(Result::err), now),
+            match (result, self.d.installed()) {
+                (Some(Ok(installer)), Some(place)) => self.run_installer(&installer, &place, now),
+                (failed, _) => self.update_failed("download", failed.and_then(Result::err), now),
             }
         }
         let u = &mut self.updates;
         if now >= u.look_due {
             u.look_due = now + LOOK_EVERY;
             let http = u.http.clone();
-            u.looking = Some(Job::start(move || latest_release(&*http)));
+            u.looking = self.d.installed().map(|_| Job::start(move || latest_release(&*http)));
         }
         let Some(result) = u.looking.as_ref().and_then(Job::take) else { return };
         u.looking = None;
@@ -72,13 +71,12 @@ impl<D: Desktop> App<D> {
         self.tell_update(icon::IMPORT, "upd_dl", 60.0, now);
     }
 
-    fn run_installer(&mut self, installer: &Path, folder: &Path, now: f64) {
+    fn run_installer(&mut self, installer: &Path, place: &Installed, now: f64) {
         self.tell_update(icon::IMPORT, "upd_inst", 60.0, now);
         // the installer ends this app by force: nothing is saved after
         self.stats.save(true);
         self.cfg.save();
-        let local = std::env::var("LOCALAPPDATA").ok();
-        let args = installer_args(&installer.to_string_lossy(), &folder.to_string_lossy(), local.as_deref());
+        let args = installer_args(&installer.to_string_lossy(), &place.folder.to_string_lossy(), place.per_user);
         match self.d.run_installer(&args) {
             Ok(()) => self.updates.installing_until = now + 120.0,
             Err(e) => self.update_failed("start", Some(e), now),

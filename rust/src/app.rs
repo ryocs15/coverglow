@@ -53,6 +53,12 @@ pub enum Pane {
     Dialog(Kind),
 }
 
+/// Where this app is installed, and whether for this user only.
+pub struct Installed {
+    pub folder: PathBuf,
+    pub per_user: bool,
+}
+
 /// Everything the app asks of Windows and Spotify; made up in tests.
 pub trait Desktop {
     // the windows; without a pane it is the widget's
@@ -106,9 +112,8 @@ pub trait Desktop {
     /// Is this part of the screen behind the window in front?
     fn covered(&self, area: Rect) -> bool;
     // the rest
-    /// The folder this app is installed in. None: a dev build, which never updates itself and
-    /// never starts with Windows.
-    fn installed(&self) -> Option<PathBuf>;
+    /// None: a dev build, which never updates itself and never starts with Windows.
+    fn installed(&self) -> Option<Installed>;
     /// Start the installer: its path and arguments. It ends this app, and starts the new one.
     fn run_installer(&mut self, args: &[String]) -> std::io::Result<()>;
     fn startup(&self) -> bool;

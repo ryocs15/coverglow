@@ -5,6 +5,7 @@ use std::io::{Read, Write};
 use std::net::{Shutdown, TcpListener};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 
 /// A server that gives these answers, one per connection; "" hangs up. Returns its address and the requests.
 fn server(answers: Vec<Vec<u8>>) -> (String, Arc<Mutex<Vec<String>>>) {
@@ -152,4 +153,25 @@ fn query_matches_python() {
 #[ignore]
 fn a_secure_page_answers() {
     assert!(read(&Net::new(), &Request::get("https://example.com/".into())).is_ok_and(|b| b.len() > 100));
+}
+
+#[test]
+fn a_silent_connection_is_given_up() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut r = Request::get(format!("http://{}/x", listener.local_addr().unwrap()));
+    r.timeout = Duration::from_secs(600);
+    thread::spawn(move || {
+        let mut c = listener.accept().unwrap().0;
+        let _ = c.read(&mut [0; 4096]);
+        let _ = c.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n");
+        for _ in 0..4 { // slow is fine
+            thread::sleep(Duration::from_millis(150));
+            let _ = c.write_all(b"some");
+        }
+        thread::sleep(Duration::from_secs(20));
+    });
+    let start = Instant::now();
+    let e = Net::with_patience(Duration::from_millis(400)).send(&r).unwrap_err();
+    let took = start.elapsed().as_secs_f64();
+    assert!(e.is_transient() && (0.9..10.0).contains(&took), "{e} after {took}");
 }
