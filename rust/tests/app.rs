@@ -1,6 +1,6 @@
 mod common;
 
-use coverglow::app::{App, Desktop, MenuChoice};
+use coverglow::app::{App, Desktop, Pane, grow};
 use coverglow::config::Config;
 use coverglow::draw::image::{Rgb, Rgba};
 use coverglow::media::Command;
@@ -8,7 +8,7 @@ use coverglow::paths::AppPaths;
 use coverglow::player::TrackState;
 use coverglow::store::read_json;
 use coverglow::win::desktop::{Monitor, Rect};
-use coverglow::win::window::Event;
+use coverglow::win::window::{Event, Key};
 use serde_json::{Value, json};
 use std::cell::{Ref, RefCell, RefMut};
 use std::rc::Rc;
@@ -34,17 +34,58 @@ struct World {
     covered: bool,
     mouse_away: bool,
     broken: bool,
-    choice: Option<MenuChoice>,
+    /// The menu's window: how it was shown.
+    menu: Option<MenuWindow>,
+    menus_opened: u32,
+    cursor: (i32, i32),
+    mouse_down: bool,
+    menu_lost_focus: bool,
+    on_top: Option<bool>,
     monitors: Vec<Monitor>,
+}
+
+#[derive(Default)]
+struct MenuWindow {
+    drawn: u32,
+    at: (i32, i32),
+    height: usize,
+    alphas: Vec<u8>,
 }
 
 #[derive(Clone, Default)]
 struct Fake(Rc<RefCell<World>>);
 
 impl Desktop for Fake {
-    fn show(&mut self, _: &Rgba, rows: usize, _: Option<(i32, i32)>) {
+    fn show(&mut self, pane: Pane, img: &Rgba, rows: usize, move_to: Option<(i32, i32)>) {
         let mut w = self.0.borrow_mut();
+        if pane == Pane::Menu {
+            let m = w.menu.as_mut().expect("the menu is open");
+            (m.drawn, m.at, m.height) = (m.drawn + 1, move_to.unwrap(), img.h);
+            return;
+        }
         (w.full, w.rows) = (w.full + 1, rows);
+        if let Some(at) = move_to {
+            w.at = at;
+            w.moves.push(at);
+        }
+    }
+    fn open_menu(&mut self, _: (usize, usize)) {
+        let mut w = self.0.borrow_mut();
+        assert!(w.menu.is_none(), "the old one is closed first");
+        w.menu = Some(MenuWindow::default());
+        w.menus_opened += 1;
+    }
+    fn close_menu(&mut self) {
+        self.0.borrow_mut().menu = None;
+    }
+    fn menu_has_focus(&self) -> bool {
+        !self.0.borrow().menu_lost_focus
+    }
+    fn cursor(&self) -> (i32, i32) {
+        self.0.borrow().cursor
+    }
+    fn mouse_down(&self) -> bool {
+        self.0.borrow().mouse_down
     }
     fn show_part(&mut self, _: &Rgba, _: i32, _: i32) {
         self.0.borrow_mut().parts += 1;
@@ -52,8 +93,12 @@ impl Desktop for Fake {
     fn alpha(&self) -> u8 {
         self.0.borrow().alpha
     }
-    fn set_alpha(&mut self, alpha: u8) {
-        self.0.borrow_mut().alpha = alpha;
+    fn set_alpha(&mut self, pane: Pane, alpha: u8) {
+        let mut w = self.0.borrow_mut();
+        match pane {
+            Pane::Widget => w.alpha = alpha,
+            Pane::Menu => w.menu.as_mut().expect("the menu is open").alphas.push(alpha),
+        }
     }
     fn position(&self) -> (i32, i32) {
         self.0.borrow().at
@@ -63,10 +108,12 @@ impl Desktop for Fake {
         w.at = (x, y);
         w.moves.push((x, y));
     }
-    fn set_cursor(&mut self, hand: bool) {
+    fn set_cursor(&mut self, _: Pane, hand: bool) {
         self.0.borrow_mut().hand = hand;
     }
-    fn pin(&mut self, _: bool) {}
+    fn pin(&mut self, on_top: bool) {
+        self.0.borrow_mut().on_top = Some(on_top);
+    }
     fn keep_bottom(&mut self) {}
     fn monitors(&self) -> Vec<Monitor> {
         self.0.borrow().monitors.clone()
@@ -76,9 +123,6 @@ impl Desktop for Fake {
     }
     fn covered(&self, _: Rect) -> bool {
         self.0.borrow().covered
-    }
-    fn menu(&mut self, _: (i32, i32), _: &Config) -> Option<MenuChoice> {
-        self.0.borrow_mut().choice.take()
     }
     fn utc(&self) -> f64 {
         0.0
@@ -180,7 +224,28 @@ impl Test {
     }
 
     fn event(&mut self, e: Event) {
-        self.app.event(e, self.now);
+        self.app.event(Pane::Widget, e, self.now);
+    }
+
+    fn menu_event(&mut self, e: Event) {
+        self.app.event(Pane::Menu, e, self.now);
+    }
+
+    /// Right-click the widget and wait until the menu is there.
+    fn open_menu(&mut self) {
+        self.event(Event::RightClick { screen: (600, 100) });
+        self.pass(0.3);
+    }
+
+    /// Click the menu's row with this text.
+    fn choose(&mut self, row: &str) {
+        let (x, y) = self.app.menu_row(row).unwrap_or_else(|| panic!("no row {row}"));
+        self.menu_event(Event::Release { x, y });
+        self.pass(0.3);
+    }
+
+    fn menu_open(&self) -> bool {
+        self.w().menu.is_some()
     }
 
     fn click(&mut self, x: i32, y: i32) {
@@ -373,8 +438,9 @@ fn the_menu_unlocks_the_widget() {
     let mut t = start(json!({"locked": true}), song("S", false));
     t.pass(1.0);
     for locked in [false, true] {
-        t.set().choice = Some(MenuChoice::Toggle("locked"));
-        t.event(Event::RightClick { screen: (5, 5) });
+        t.open_menu();
+        t.choose("Lock");
+        t.menu_event(Event::Key(Key::Escape));
         assert_eq!(t.cfg("locked"), json!(locked));
         let at = t.w().at;
         t.event(Event::Press { x: EMPTY.0, y: EMPTY.1, screen: (at.0 + EMPTY.0, at.1 + EMPTY.1) });
@@ -497,6 +563,33 @@ fn the_window_fades_when_the_mouse_leaves() {
 }
 
 #[test]
+fn a_changed_setting_of_windows_does_not_move_the_widget() {
+    let mut t = start(json!({}), song("S", false)); // never dragged: no saved place
+    t.pass(1.0);
+    for _ in 0..6 {
+        t.event(Event::Wheel { x: EMPTY.0, y: EMPTY.1, up: false, ctrl: true });
+    }
+    let at = t.w().at;
+    t.event(Event::DisplayChange);
+    assert_eq!(t.w().at, at);
+}
+
+#[test]
+fn letting_go_outside_ends_the_highlight() {
+    for end in [Event::Release { x: 500, y: 400 }, Event::LostMouse] {
+        let mut t = start(json!({}), song("S", true));
+        t.pass(1.0);
+        t.event(Event::Move { x: 190, y: 160, screen: (0, 0) });
+        t.event(Event::Press { x: 190, y: 160, screen: (0, 0) });
+        t.event(Event::Move { x: 500, y: 400, screen: (0, 0) });
+        t.event(Event::Leave); // Windows tells it only now, not again after the release
+        assert!(t.w().hand);
+        t.event(end);
+        assert!(!t.w().hand);
+    }
+}
+
+#[test]
 fn listening_is_counted() {
     let mut t = start(json!({}), song("Tidal Lines", true));
     t.pass(35.0);
@@ -519,20 +612,236 @@ fn light_and_dark_follow_windows() {
 }
 
 #[test]
-fn the_menu_changes_the_look_and_quits() {
+fn each_setting_of_the_menu_takes_effect() {
+    let mut t = start(json!({"opacity": 100, "theme": "dark"}), song("S", true));
+    t.pass(1.0);
+    t.open_menu();
+    let rows = [
+        ("Appearance", "shadcn/ui", "ui", json!("shadcn")),
+        ("", "Light", "theme", json!("light")),
+        ("", "Translucent", "bg", json!("clear")),
+        ("", "Large", "scale", json!(1.15)),
+        ("", "%80", "opacity", json!(80)),
+        ("Widget", "Always on top", "mode", json!("top")),
+        ("", "Lock position", "locked", json!(true)),
+        ("", "Wavy progress bar", "wave", json!(false)),
+        ("Notifications", "↖", "toast_pos", json!("tl")),
+    ];
+    for (page, row, key, value) in rows {
+        if !page.is_empty() {
+            t.menu_event(Event::Key(Key::Back));
+            t.pass(0.3);
+            if !t.menu_open() {
+                t.open_menu(); // it was on the main page
+            }
+            t.choose(page);
+        }
+        let (full, drawn) = (t.w().full, t.w().menu.as_ref().unwrap().drawn);
+        t.choose(row);
+        assert_eq!(t.cfg(key), value, "{row}");
+        assert!(t.w().menu.as_ref().unwrap().drawn > drawn, "{row}: the menu shows it");
+        let picture = ["ui", "theme", "bg", "scale"].contains(&key);
+        assert!(!picture || t.w().full > full, "{row}: the widget shows it");
+    }
+    assert_eq!((t.w().on_top, t.w().alpha), (Some(true), 153));
+    let due = t.app.due();
+    assert_eq!(read_json(&t.dir.path().join("config.json")).unwrap()["toast_pos"], "tl");
+    t.menu_event(Event::Key(Key::Escape));
+    t.pass(1.0);
+    t.menu_event(Event::Key(Key::Escape));
+    assert!(!t.menu_open());
+    t.pass(1.0);
+    let due = t.app.due().max(due);
+    assert_eq!(t.app.tick(due), 200.0); // no wave any more
+}
+
+#[test]
+fn the_language_changes_everywhere() {
     let mut t = start(json!({}), song("S", false));
     t.pass(1.0);
-    for (key, value) in [("ui", "neu"), ("theme", "light"), ("bg", "glass")] {
-        let full = t.w().full;
-        t.set().choice = Some(MenuChoice::Set(key, value));
-        t.event(Event::RightClick { screen: (5, 5) });
-        t.pass(1.0);
-        assert!(t.w().full > full && t.cfg(key) == json!(value), "{key}");
+    t.open_menu();
+    t.choose("Language");
+    let full = t.w().full;
+    t.choose("Türkçe");
+    assert!(t.cfg("lang") == "tr" && t.w().full > full);
+    t.menu_event(Event::Key(Key::Back));
+    t.pass(0.3);
+    assert!(t.app.menu_row("Görünüm").is_some());
+}
+
+#[test]
+fn a_second_right_click_moves_the_menu() {
+    let mut t = start(json!({}), song("S", false));
+    t.pass(1.0);
+    t.event(Event::RightClick { screen: (600, 100) });
+    let at = t.w().menu.as_ref().unwrap().at;
+    assert_eq!(at, (600 - 14 + 2, 100 - 14 + 2));
+    t.event(Event::RightClick { screen: (900, 1000) });
+    let w = t.w();
+    let m = w.menu.as_ref().unwrap();
+    assert!(w.menus_opened == 2 && m.at.0 == 888 && m.at.1 + m.height as i32 <= 1080 + 14); // opened upward
+}
+
+#[test]
+fn pages_fade_over() {
+    let mut t = start(json!({}), song("S", false));
+    t.pass(1.0);
+    t.event(Event::RightClick { screen: (600, 100) });
+    t.pass(0.2);
+    assert_eq!(t.w().menu.as_ref().unwrap().alphas, [51, 102, 153, 204, 255]);
+    let main = t.w().menu.as_ref().unwrap().height;
+    t.choose("Language");
+    let w = t.w();
+    let m = w.menu.as_ref().unwrap();
+    assert_eq!(m.alphas[5..], [170, 95, 165, 220, 255]);
+    assert!(m.height < main);
+}
+
+#[test]
+fn escape_goes_back_then_closes() {
+    let mut t = start(json!({}), song("S", false));
+    t.pass(1.0);
+    t.open_menu();
+    t.choose("Appearance");
+    t.menu_event(Event::Key(Key::Escape));
+    t.pass(0.3);
+    assert!(t.app.menu_row("Language").is_some());
+    t.menu_event(Event::Key(Key::Escape));
+    assert!(!t.menu_open());
+}
+
+#[test]
+fn the_menu_closes_when_it_should() {
+    let mut t = start(json!({}), song("S", false));
+    t.pass(1.0);
+    // a mouse button goes down beside it
+    t.open_menu();
+    (t.set().cursor, t.set().mouse_down) = ((700, 200), true);
+    t.pass(0.2);
+    assert!(t.menu_open()); // on it: that's a click
+    t.set().mouse_down = false;
+    t.pass(0.1);
+    (t.set().cursor, t.set().mouse_down) = ((50, 900), true);
+    t.pass(0.1);
+    assert!(!t.menu_open());
+    t.set().mouse_down = false;
+    // another window gets the keyboard, but not right after opening, when Windows still sorts itself out
+    t.event(Event::RightClick { screen: (600, 100) });
+    t.set().menu_lost_focus = true;
+    t.menu_event(Event::FocusLost);
+    t.pass(0.2);
+    assert!(t.menu_open());
+    t.pass(0.2);
+    t.menu_event(Event::FocusLost);
+    t.set().menu_lost_focus = false; // it came right back
+    t.pass(0.2);
+    assert!(t.menu_open());
+    t.set().menu_lost_focus = true;
+    t.menu_event(Event::FocusLost);
+    t.pass(0.1);
+    assert!(!t.menu_open());
+    t.set().menu_lost_focus = false;
+    // a click on its shadow, and things that need it out of the way
+    t.open_menu();
+    t.menu_event(Event::Release { x: 3, y: 3 });
+    assert!(!t.menu_open());
+    t.open_menu();
+    t.choose("Spotify");
+    assert!(!t.menu_open() && t.w().opened == [None]);
+    t.open_menu();
+    t.choose("Close");
+    assert!(!t.menu_open() && t.app.quitting());
+}
+
+#[test]
+fn closing_the_menu_cancels_its_timers() {
+    let mut t = start(json!({}), song("S", false));
+    t.pass(1.0);
+    for wait in [0.0, 0.03, 0.3] {
+        t.event(Event::RightClick { screen: (600, 100) });
+        t.pass(wait);
+        t.menu_event(Event::Key(Key::Escape));
+        assert!(!t.menu_open());
+        t.pass(1.0); // the made-up desktop panics if anything draws the closed menu
     }
-    assert!(!t.app.quitting());
-    t.set().choice = Some(MenuChoice::Quit);
-    t.event(Event::RightClick { screen: (5, 5) });
-    assert!(t.app.quitting());
+    t.menu_event(Event::Leave); // a late event
+    let due = t.app.due();
+    assert!(due > t.now + 0.1, "nothing hurries any more: {}", due - t.now);
+}
+
+#[test]
+fn the_widget_goes_on_under_the_menu() {
+    let mut t = start(json!({}), song("S", true));
+    t.pass(1.0);
+    t.open_menu();
+    let parts = t.w().parts;
+    t.pass(1.0);
+    assert!(t.w().parts > parts + 50);
+    let drawn = t.w().menu.as_ref().unwrap().drawn;
+    t.pass(1.0);
+    assert_eq!(t.w().menu.as_ref().unwrap().drawn, drawn); // the menu rests
+    let (x, y) = t.app.menu_row("Language").unwrap();
+    for _ in 0..3 {
+        t.menu_event(Event::Move { x, y, screen: (0, 0) });
+    }
+    assert_eq!(t.w().menu.as_ref().unwrap().drawn, drawn + 1);
+}
+
+#[test]
+fn the_widget_grows_upward_at_the_bottom() {
+    let work = |top, bottom| Rect { left: 0, top, right: 1920, bottom };
+    // (top, old height, new height, work area) -> (new top, bottom edge kept)
+    assert_eq!(grow(100, 80, 268, work(0, 1040)), (100, false));
+    assert_eq!(grow(940, 80, 268, work(0, 1040)), (752, true));
+    assert_eq!(grow(752, 268, 80, work(0, 1040)), (940, true));
+    assert_eq!(grow(1000, 80, 268, work(0, 1040)), (772, true)); // half under the taskbar: comes up
+    assert_eq!(grow(20, 80, 268, work(60, 1080)), (60, false)); // taskbar at the top
+}
+
+#[test]
+fn a_double_click_switches_with_a_transition() {
+    let mut t = start(json!({"x": 300, "y": 900}), song("S", false));
+    t.pass(1.0);
+    assert_eq!(t.w().at, (300, 900)); // partly below the screen: it was left there
+    let double = |t: &mut Test| {
+        let (x, y) = (372, 40);
+        t.event(Event::DoubleClick { x, y, screen: (0, 0) });
+        t.event(Event::Release { x, y });
+    };
+    double(&mut t);
+    t.pass(0.1);
+    assert_eq!((t.w().at, t.cfg("mini")), ((300, 900), json!(true))); // still shrinking: the window waits
+    t.pass(0.4);
+    assert_eq!((t.w().at, t.w().rows), ((300, 1000), 84));
+    assert_eq!([t.cfg("x"), t.cfg("y")], [json!(300), json!(1000)]);
+    double(&mut t);
+    t.pass(0.02);
+    assert_eq!(t.w().at, (300, 812)); // growing: it moves with the first picture
+    t.pass(0.4);
+    assert_eq!((t.w().at, t.w().rows), ((300, 812), 272));
+}
+
+#[test]
+fn a_long_title_scrolls_in_mini_mode() {
+    let mut st = song("A Very Long Title That Never Ends (Remastered 2011) [feat. Somebody Else]", false);
+    st.art_changed = false;
+    let mut t = start(json!({"mini": true}), st);
+    t.pass(0.5);
+    let (full, parts) = (t.w().full, t.w().parts);
+    t.pass(1.0);
+    assert_eq!(t.w().parts, parts); // it waits two seconds
+    t.pass(2.0);
+    assert!(t.w().parts > parts + 20 && t.w().full == full);
+    assert_eq!(t.w().rows, 84);
+}
+
+#[test]
+fn resizing_keeps_the_bottom_edge_at_the_bottom() {
+    let mut t = start(json!({"x": 300, "y": 800}), song("S", false));
+    t.pass(1.0);
+    t.event(Event::Wheel { x: EMPTY.0, y: EMPTY.1, up: false, ctrl: true });
+    let h = |s: f64| (268.0 * s).round() as i32;
+    assert_eq!(t.w().at, (300, 800 + h(1.0) - h(0.95)));
 }
 
 #[test]

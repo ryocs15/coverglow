@@ -50,6 +50,11 @@ impl Transition {
         }
     }
 
+    /// Does the card get higher?
+    pub fn grows(&self) -> bool {
+        self.heights.1 > self.heights.0
+    }
+
     /// The picture for this moment, and whether it is the last one.
     pub fn frame(&self, painter: &mut Painter, now: f64) -> (Rgba, bool) {
         let t = ((now - self.start) / self.seconds).min(1.0);

@@ -1,7 +1,7 @@
 //! One test: windows belong to the thread that made them, and handle counts are the program's.
 
 use coverglow::draw::image::{Image, Rgba};
-use coverglow::win::window::{Event, LayeredWindow, next_event};
+use coverglow::win::window::{Event, Key, Kind, LayeredWindow, next_event};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources};
@@ -25,7 +25,7 @@ fn handles() -> [u32; 2] {
 
 #[test]
 fn the_window_works() {
-    let mut w = LayeredWindow::new("CoverglowTest", 60, 40).unwrap();
+    let mut w = LayeredWindow::new("CoverglowTest", Kind::Desktop, 60, 40).unwrap();
 
     // it shows what was drawn: the upper rows, and nothing where the picture before was taller
     w.show(&picture(60, 40, 1), 40, Some((200, 150)));
@@ -79,6 +79,54 @@ fn the_window_works() {
         Event::Close,
     ]);
 
+    // touchpads send a step in many small parts
+    let wheel = |delta: i32| (delta << 16) as u32 as usize;
+    for delta in [15; 9].iter().chain(&[-60, 50, -120, -120]) {
+        send(WM_MOUSEWHEEL, wheel(*delta), -30, 100);
+    }
+    let ups: Vec<bool> = events(Duration::from_millis(100))
+        .iter()
+        .map(|e| matches!(e, Event::Wheel { up: true, .. }))
+        .collect();
+    assert_eq!(ups, [true, false, false]);
+
+    // messages that are sent, not posted, are noticed at once too
+    let hwnd = w.hwnd().0 as usize;
+    let sender = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(30));
+        let hwnd = windows::Win32::Foundation::HWND(hwnd as *mut _);
+        // SAFETY: the window lives until the end of the test, which waits for this thread.
+        unsafe { SendMessageW(hwnd, WM_DISPLAYCHANGE, None, None) };
+    });
+    let start = Instant::now();
+    let got = std::iter::from_fn(|| next_event(start + Duration::from_secs(2))).find(|(_, e)| *e == Event::DisplayChange);
+    assert!(got.is_some() && start.elapsed().as_millis() < 300, "{:?}", start.elapsed());
+    sender.join().unwrap();
+
+    // two windows don't mix their events, and keys arrive
+    let popup = LayeredWindow::new("CoverglowTest", Kind::Popup, 30, 30).unwrap();
+    events(Duration::from_millis(50));
+    for (hwnd, msg, wp) in [
+        (popup.hwnd(), WM_KEYDOWN, 0x1B),
+        (w.hwnd(), WM_MOUSELEAVE, 0),
+        (popup.hwnd(), WM_KEYDOWN, 0x08),
+        (popup.hwnd(), WM_KEYDOWN, 0x41),
+        (popup.hwnd(), WM_ACTIVATE, 0),
+    ] {
+        // SAFETY: messages to our own windows.
+        unsafe { PostMessageW(Some(hwnd), msg, WPARAM(wp), LPARAM(0)) }.unwrap();
+    }
+    let end = Instant::now() + Duration::from_millis(100);
+    let got: Vec<_> = std::iter::from_fn(|| next_event(end)).filter(|(_, e)| !matches!(e, Event::Move { .. })).collect();
+    let (p, own) = (popup.hwnd(), w.hwnd());
+    assert_eq!(got, [
+        (p, Event::Key(Key::Escape)),
+        (own, Event::Leave),
+        (p, Event::Key(Key::Back)),
+        (p, Event::FocusLost),
+    ]);
+    drop(popup);
+
     // waiting ends on time
     let start = Instant::now();
     assert!(next_event(start + Duration::from_millis(60)).is_none());
@@ -88,7 +136,7 @@ fn the_window_works() {
     drop(w);
     let before = handles();
     for _ in 0..50 {
-        let mut w = LayeredWindow::new("CoverglowTest", 200, 100).unwrap();
+        let mut w = LayeredWindow::new("CoverglowTest", Kind::Desktop, 200, 100).unwrap();
         w.show(&picture(200, 100, 5), 100, None);
     }
     assert_eq!(handles(), before);

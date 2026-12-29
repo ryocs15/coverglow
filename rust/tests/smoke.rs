@@ -1,11 +1,12 @@
-use coverglow::app::App;
+use coverglow::app::{App, Pane};
 use coverglow::config::Config;
 use coverglow::log::{self, monotonic};
 use coverglow::media::{Command, Media, Source};
 use coverglow::paths::AppPaths;
 use coverglow::player::Reading;
 use coverglow::win::desktop::prepare_dpi;
-use coverglow::win::host::{Host, run};
+use coverglow::win::host::{Host, run_until};
+use coverglow::win::window::{Event, Key};
 use serde_json::json;
 use std::sync::mpsc::{Sender, channel};
 use std::time::{Duration, Instant};
@@ -38,21 +39,38 @@ fn the_app_starts_draws_and_quits() {
     let dpi = prepare_dpi();
     // SAFETY: the current process' own handle is always valid.
     let handles = || [GR_GDIOBJECTS, GR_USEROBJECTS].map(|kind| unsafe { GetGuiResources(GetCurrentProcess(), kind) });
-    let before = handles();
+    let mut counts = Vec::new();
     let (commands, sent) = channel();
     for ui in ["neu", "shadcn"] {
         let cfg = Config::load(&paths.config);
         cfg.set("ui", json!(ui));
+        cfg.set("lang", json!("en"));
         cfg.set("bg", json!("glass"));
         let source = Song(commands.clone());
         let host = Host::new(Media::start(move || Box::new(source)), dpi).unwrap();
         let mut app = App::new(paths.clone(), cfg, host, dpi, monotonic());
-        run(&mut app, Some(Instant::now() + Duration::from_millis(900)));
+        let pass = |app: &mut App<Host>, ms| run_until(app, Instant::now() + Duration::from_millis(ms));
+        pass(&mut app, 500);
+        app.event(Pane::Widget, Event::RightClick { screen: (300, 200) }, monotonic());
+        pass(&mut app, 150);
+        for page in ["Appearance", "Widget", "Sleep timer", "Alarm", "Lower while talking", "Notifications", "Language"] {
+            let Some((x, y)) = app.menu_row(page) else {
+                assert!(app.host().menu_closed(), "{page} is missing"); // someone uses the PC: it lost the focus
+                break;
+            };
+            app.event(Pane::Menu, Event::Release { x, y }, monotonic());
+            pass(&mut app, 110);
+            app.event(Pane::Menu, Event::Key(Key::Back), monotonic());
+            pass(&mut app, 110);
+        }
+        app.quit(monotonic());
         assert!(app.host().drawn_something(), "{ui}");
+        assert!(sent.try_recv().is_err(), "nothing was clicked");
+        drop(app);
+        counts.push(handles());
     }
-    assert!(sent.try_recv().is_err(), "nothing was clicked");
-    let after = handles();
-    assert!(after[0] <= before[0] + 5 && after[1] <= before[1] + 5, "{before:?} {after:?}");
+    // the first window with the keyboard costs a few handles once; after that all are given back
+    assert_eq!(counts[0], counts[1], "{counts:?}");
     assert!(paths.last_track.exists() && paths.stats.exists());
     assert_eq!(std::fs::read_to_string(&paths.log).unwrap(), ""); // no error
 }

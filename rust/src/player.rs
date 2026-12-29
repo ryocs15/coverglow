@@ -1,6 +1,6 @@
 //! What Spotify is playing, where in the song it is, and the last song for when it is closed.
 
-use crate::log::log;
+use crate::log::{log, log_error};
 use crate::paths::AppPaths;
 use crate::store::save_text;
 use crate::widget::{Song, Track};
@@ -76,7 +76,7 @@ impl Poller {
                 r
             }
             Err(e) => {
-                log(&format!("media error: {e}"));
+                log_error(&format!("media error: {e}"));
                 self.fails += 1;
                 if self.fails >= 3 {
                     // one hiccup of Windows' media service isn't "Spotify closed"

@@ -55,7 +55,7 @@ fn main() {
     let config_path = paths.config.clone();
     let mut app = App::new(paths, cfg, host, dpi, monotonic());
     refresh_startup(app.config(), &config_path);
-    run(&mut app, None);
+    run(&mut app);
 }
 
 /// The entry for starting with Windows holds the exe's path, which may have changed. Only in the

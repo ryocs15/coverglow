@@ -1,0 +1,260 @@
+//! The open menu: fading in, changing pages, and closing at the right moment.
+
+use super::{App, Desktop, Pane, is_on};
+use crate::draw::text::FontDirs;
+use crate::lang::{Lang, set_lang};
+use crate::menu::panel::Panel;
+use crate::menu::{Action, MenuState, Page, rows};
+use crate::timing::next_due;
+use crate::widget::scheme;
+use crate::win::desktop::monitor_at;
+use crate::win::window::{Event, Key};
+use serde_json::Value;
+use std::collections::VecDeque;
+
+/// Seconds between two steps of a fade.
+const STEP: f64 = 0.014;
+
+enum Fade {
+    Alpha(u8),
+    /// Draw another page (None: one back).
+    Page(Option<Page>),
+}
+
+pub(super) struct Menu {
+    panel: Panel,
+    opened: f64,
+    fade: VecDeque<Fade>,
+    fade_due: Option<f64>,
+    /// A chosen value is sliding to its place.
+    slide_due: Option<f64>,
+    /// Look for clicks elsewhere: without the keyboard, Windows doesn't tell about them.
+    watch_due: f64,
+    was_down: bool,
+    /// The keyboard went elsewhere: close if it is still gone then.
+    focus_due: Option<f64>,
+}
+
+impl Menu {
+    pub fn due(&self) -> f64 {
+        [self.fade_due, self.slide_due, self.focus_due].into_iter().flatten().fold(self.watch_due, f64::min)
+    }
+}
+
+impl<D: Desktop> App<D> {
+    /// Open the menu at a point of the screen; an open one moves there.
+    pub(super) fn open_menu(&mut self, at: (i32, i32), now: f64) {
+        self.close_menu();
+        let monitor = monitor_at(at, &self.d.monitors()).unwrap_or_default();
+        let panel = Panel::new(FontDirs::system(), self.dpi, at, monitor.work);
+        self.d.open_menu(panel.window_size());
+        self.menu = Some(Menu {
+            panel,
+            opened: now,
+            fade: [51, 102, 153, 204, 255].map(Fade::Alpha).into(),
+            fade_due: Some(now),
+            slide_due: None,
+            watch_due: now + 0.04,
+            was_down: true,
+            focus_due: None,
+        });
+        self.draw_menu(now);
+        self.wake_menu(now);
+    }
+
+    pub(super) fn close_menu(&mut self) {
+        if self.menu.take().is_some() {
+            self.d.close_menu();
+        }
+    }
+
+    fn menu_state(&self) -> MenuState<'_> {
+        let mut apps: Vec<String> =
+            ["discord.exe", "ms-teams.exe", "zoom.exe", "slack.exe"].map(String::from).into();
+        let chosen = self.cfg.get("duck_apps").unwrap_or_default();
+        apps.extend(chosen.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)));
+        apps.sort();
+        apps.dedup();
+        MenuState {
+            cfg: &self.cfg,
+            lang: self.look().lang,
+            mini: is_on(&self.cfg, "mini"),
+            sleep_min: None,
+            sleep_choice: 0,
+            apps,
+            startup: None,
+        }
+    }
+
+    pub(super) fn draw_menu(&mut self, now: f64) {
+        let Some(page) = self.menu.as_ref().map(|m| m.panel.page()) else { return };
+        let rows = rows(page, &self.menu_state());
+        let look = self.look();
+        let pal = scheme(&look, self.widget.seed()); // already the new colours while the widget's fade
+        let ms = self.frame_ms();
+        let Some(menu) = &mut self.menu else { return };
+        let picture = menu.panel.draw(&rows, &look, &pal, &mut |area| self.d.behind(area), now);
+        let due = menu.slide_due.take().unwrap_or(now);
+        menu.slide_due = picture.moving.then(|| next_due(due, now, ms));
+        self.d.show(Pane::Menu, &picture.img, picture.img.h, Some(picture.pos));
+    }
+
+    pub(super) fn wake_menu(&mut self, now: f64) {
+        self.step_menu_fade(now);
+        let Some(menu) = &mut self.menu else { return };
+        if menu.slide_due.is_some_and(|t| t <= now) {
+            self.draw_menu(now);
+        }
+        let Some(menu) = &mut self.menu else { return };
+        if menu.watch_due <= now {
+            menu.watch_due = now + 0.04;
+            let down = self.d.mouse_down();
+            if down && !menu.was_down && !menu.panel.covers(self.d.cursor()) {
+                return self.close_menu();
+            }
+            menu.was_down = down;
+        }
+        if menu.focus_due.is_some_and(|t| t <= now) {
+            menu.focus_due = None;
+            if !self.d.menu_has_focus() {
+                self.close_menu();
+            }
+        }
+    }
+
+    fn step_menu_fade(&mut self, now: f64) {
+        while let Some(menu) = &mut self.menu {
+            if menu.fade_due.is_none_or(|t| t > now) {
+                return;
+            }
+            match menu.fade.pop_front() {
+                Some(Fade::Alpha(a)) => {
+                    menu.fade_due = Some(now + STEP);
+                    self.d.set_alpha(Pane::Menu, a);
+                }
+                Some(Fade::Page(page)) => {
+                    match page {
+                        Some(page) => menu.panel.show_page(page),
+                        None => _ = menu.panel.back(),
+                    }
+                    self.draw_menu(now); // faded, together with the move; then it comes back
+                }
+                None => menu.fade_due = None,
+            }
+        }
+    }
+
+    /// Quickly out, the new page, and in again.
+    fn change_page(&mut self, page: Option<Page>, now: f64) {
+        if let Some(menu) = &mut self.menu {
+            let out = [170, 95].map(Fade::Alpha);
+            let back = [165, 220, 255].map(Fade::Alpha);
+            menu.fade = out.into_iter().chain([Fade::Page(page)]).chain(back).collect();
+            menu.fade_due = Some(now);
+            self.step_menu_fade(now);
+        }
+    }
+
+    pub(super) fn menu_event(&mut self, e: Event, now: f64) {
+        let Some(menu) = &mut self.menu else { return }; // it came too late
+        match e {
+            Event::Move { x, y, .. } => self.hover_menu(Some((x, y)), now),
+            Event::Leave => self.hover_menu(None, now),
+            Event::Wheel { up, .. } => {
+                menu.panel.wheel(up);
+                self.draw_menu(now);
+            }
+            Event::Release { x, y } => {
+                if menu.fade.iter().any(|f| matches!(f, Fade::Page(_))) {
+                    return; // the page is just going
+                }
+                match menu.panel.click(x, y) {
+                    None => self.close_menu(), // on its shadow
+                    Some(None) => {}
+                    Some(Some(action)) => self.act_on(action, now),
+                }
+            }
+            Event::Key(Key::Escape | Key::Back) => {
+                if menu.panel.page() == Page::Main {
+                    self.close_menu();
+                } else {
+                    self.change_page(None, now);
+                }
+            }
+            Event::FocusLost if now - menu.opened >= 0.25 => menu.focus_due = Some(now + 0.06),
+            Event::Close => self.close_menu(),
+            _ => {}
+        }
+    }
+
+    fn hover_menu(&mut self, at: Option<(i32, i32)>, now: f64) {
+        if let Some(menu) = &mut self.menu {
+            let (hand, changed) = menu.panel.hover(at);
+            self.d.set_cursor(Pane::Menu, hand);
+            if changed {
+                self.draw_menu(now);
+            }
+        }
+    }
+
+    /// Do what a row of the menu says.
+    fn act_on(&mut self, action: Action, now: f64) {
+        match action {
+            Action::Open(page) => return self.change_page(Some(page), now),
+            Action::Back => return self.change_page(None, now),
+            Action::OpenSpotify => {
+                self.close_menu();
+                return self.d.open_spotify(None, None);
+            }
+            Action::Quit => {
+                self.close_menu();
+                self.quitting = true;
+                return;
+            }
+            Action::Set(key, value) => self.set(key, value, now),
+            Action::Scale(scale) => self.set_scale(scale, now),
+            Action::Mini => self.toggle_mini(now),
+            Action::Language(lang) => {
+                self.cfg.set("lang", if lang == Lang::Tr { "tr" } else { "en" }.into());
+                self.cfg.save();
+                set_lang(lang);
+                self.widget.set_look(self.look());
+            }
+            _ => {}
+        }
+        self.render(now);
+        self.draw_menu(now);
+    }
+
+    /// Change a setting and let it take effect.
+    fn set(&mut self, key: &str, value: Value, now: f64) {
+        self.cfg.set(key, value);
+        self.cfg.save();
+        match key {
+            "theme" | "accent" => {
+                self.light = super::is_light(&self.cfg, &self.d);
+                self.fade_colors();
+                self.hurry(now);
+            }
+            "ui" | "bg" => {
+                self.colors.stop();
+                self.widget.set_look(self.look());
+                self.version += 1;
+            }
+            "mode" => self.d.pin(super::text(&self.cfg, "mode") == "top"),
+            "opacity" => {
+                self.alpha_due = None;
+                let alpha = self.target_alpha();
+                self.d.set_alpha(Pane::Widget, alpha);
+            }
+            "hover_opaque" | "idle_opacity" => self.step_alpha(now),
+            _ => {}
+        }
+    }
+
+    /// Where in the menu's window the row or button with this text is (tests).
+    pub fn menu_row(&self, text: &str) -> Option<(i32, i32)> {
+        let panel = &self.menu.as_ref()?.panel;
+        panel.place_of(&rows(panel.page(), &self.menu_state()), text)
+    }
+}

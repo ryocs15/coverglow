@@ -2,25 +2,19 @@
 
 use super::desktop::{self, Monitor, Rect, Wallpaper};
 use super::spotify;
-use super::window::{LayeredWindow, next_event};
-use crate::app::{App, Desktop, MenuChoice, window_size};
-use crate::config::Config;
+use super::window::{Kind, LayeredWindow, next_event};
+use crate::app::{App, Desktop, Pane, window_size};
 use crate::draw::image::{Rgb, Rgba};
-use crate::lang::t;
 use crate::log::monotonic;
 use crate::media::{Command, Media};
 use crate::player::TrackState;
 use crate::volume::{AppVolume, CoreAudio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, DestroyMenu, HMENU, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, PostMessageW,
-    SetForegroundWindow, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenu, WM_NULL,
-};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::core::{HSTRING, Result};
+use windows::core::Result;
 
 pub struct Host {
     window: LayeredWindow,
+    menu: Option<LayeredWindow>,
     media: Media,
     volume: AppVolume<CoreAudio>,
     wallpaper: Wallpaper,
@@ -29,45 +23,65 @@ pub struct Host {
 impl Host {
     pub fn new(media: Media, dpi: f64) -> Result<Host> {
         let (w, h) = window_size(dpi);
-        let window = LayeredWindow::new("Coverglow", w, h)?;
-        Ok(Host { window, media, volume: AppVolume::new(CoreAudio), wallpaper: Wallpaper::default() })
+        let window = LayeredWindow::new("Coverglow", Kind::Desktop, w, h)?;
+        Ok(Host { window, menu: None, media, volume: AppVolume::new(CoreAudio), wallpaper: Wallpaper::default() })
     }
 }
 
 impl Host {
+    /// (tests)
+    pub fn menu_closed(&self) -> bool {
+        self.menu.is_none()
+    }
+
     /// Is there a picture in the window? (tests)
     pub fn drawn_something(&mut self) -> bool {
         self.window.pixels().iter().any(|v| *v != 0)
     }
 }
 
-/// Run the app until the user quits it, or until the time is up (tests).
-pub fn run(app: &mut App<Host>, until: Option<Instant>) {
-    while !app.quitting() && until.is_none_or(|t| Instant::now() < t) {
-        let wait = (app.due() - monotonic()).max(0.0);
-        if let Some((_, e)) = next_event(Instant::now() + Duration::from_secs_f64(wait)) {
-            app.event(e, monotonic());
+impl Host {
+    fn pane(&mut self, pane: Pane) -> Option<&mut LayeredWindow> {
+        match pane {
+            Pane::Widget => Some(&mut self.window),
+            Pane::Menu => self.menu.as_mut(),
         }
-        let now = monotonic();
-        if app.due() <= now {
-            app.wake(now);
-        }
+    }
+}
+
+/// Run the app until the user quits it.
+pub fn run(app: &mut App<Host>) {
+    while !app.quitting() {
+        step(app);
     }
     app.quit(monotonic());
 }
 
-/// Settings in the plain menu: key, its title, values with their names. Names are keys of the
-/// text tables or, for the designs, the names themselves.
-type Setting = (&'static str, &'static str, [(&'static str, &'static str); 3]);
-const MENU: [Setting; 3] = [
-    ("ui", "m_ui", [("material", "Material You"), ("shadcn", "shadcn/ui"), ("neu", "Neumorphic")]),
-    ("theme", "m_theme", [("system", "th_system"), ("dark", "th_dark"), ("light", "th_light")]),
-    ("bg", "m_bg", [("solid", "bg_solid"), ("glass", "bg_glass"), ("clear", "bg_clear")]),
-];
+/// Run it for a while (tests).
+pub fn run_until(app: &mut App<Host>, until: Instant) {
+    while !app.quitting() && Instant::now() < until {
+        step(app);
+    }
+}
+
+/// Wait for the next event or the next thing to do.
+fn step(app: &mut App<Host>) {
+    let wait = (app.due() - monotonic()).max(0.0);
+    if let Some((hwnd, e)) = next_event(Instant::now() + Duration::from_secs_f64(wait)) {
+        let pane = if hwnd == app.host().window.hwnd() { Pane::Widget } else { Pane::Menu };
+        app.event(pane, e, monotonic());
+    }
+    let now = monotonic();
+    if app.due() <= now {
+        app.wake(now);
+    }
+}
 
 impl Desktop for Host {
-    fn show(&mut self, img: &Rgba, rows: usize, move_to: Option<(i32, i32)>) {
-        self.window.show(img, rows, move_to);
+    fn show(&mut self, pane: Pane, img: &Rgba, rows: usize, move_to: Option<(i32, i32)>) {
+        if let Some(w) = self.pane(pane) {
+            w.show(img, rows, move_to);
+        }
     }
 
     fn show_part(&mut self, img: &Rgba, x: i32, y: i32) {
@@ -78,9 +92,11 @@ impl Desktop for Host {
         self.window.alpha
     }
 
-    fn set_alpha(&mut self, alpha: u8) {
-        self.window.alpha = alpha;
-        self.window.apply_alpha();
+    fn set_alpha(&mut self, pane: Pane, alpha: u8) {
+        if let Some(w) = self.pane(pane) {
+            w.alpha = alpha;
+            w.apply_alpha();
+        }
     }
 
     fn position(&self) -> (i32, i32) {
@@ -91,8 +107,10 @@ impl Desktop for Host {
         self.window.move_to(x, y);
     }
 
-    fn set_cursor(&mut self, hand: bool) {
-        self.window.set_cursor(hand);
+    fn set_cursor(&mut self, pane: Pane, hand: bool) {
+        if let Some(w) = self.pane(pane) {
+            w.set_cursor(hand);
+        }
     }
 
     fn pin(&mut self, on_top: bool) {
@@ -118,40 +136,28 @@ impl Desktop for Host {
         desktop::covered_by_foreground(area, &[self.window.hwnd()])
     }
 
-    // shortcut: a plain Windows menu, until the app's own menu is ported (stage 5)
-    fn menu(&mut self, (x, y): (i32, i32), cfg: &Config) -> Option<MenuChoice> {
-        let mut choices = vec![None]; // by number; 0 is "nothing chosen"
-        // SAFETY: the menu is made, shown and destroyed here; strings live through each call.
-        let chosen = unsafe {
-            let menu = CreatePopupMenu().ok()?;
-            let add = |menu: HMENU, flags, id: usize, text: &str| {
-                let _ = AppendMenuW(menu, flags, id, &HSTRING::from(text));
-            };
-            for (key, title, values) in MENU {
-                add(menu, MF_STRING | MF_GRAYED, 0, &t(title, &[]));
-                for (value, name) in values {
-                    let on = cfg.get(key) == Some(value.into());
-                    let flags = if on { MF_STRING | MF_CHECKED } else { MF_STRING };
-                    add(menu, flags, choices.len(), &t(name, &[]));
-                    choices.push(Some(MenuChoice::Set(key, value)));
-                }
-                add(menu, MF_SEPARATOR, 0, "");
-            }
-            let locked = cfg.get("locked") == Some(true.into());
-            let flags = if locked { MF_STRING | MF_CHECKED } else { MF_STRING };
-            add(menu, flags, choices.len(), &t("m_lock", &[]));
-            choices.push(Some(MenuChoice::Toggle("locked")));
-            add(menu, MF_STRING, choices.len(), &t("m_close", &[]));
-            choices.push(Some(MenuChoice::Quit));
-            // without these two a click elsewhere wouldn't close it
-            let hwnd = self.window.hwnd();
-            let _ = SetForegroundWindow(hwnd);
-            let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY, x, y, None, hwnd, None);
-            let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-            let _ = DestroyMenu(menu);
-            chosen
-        };
-        choices.get(chosen.0 as usize).copied().flatten()
+    fn open_menu(&mut self, (w, h): (usize, usize)) {
+        self.menu = LayeredWindow::new("CoverglowMenu", Kind::Popup, w, h).ok();
+        if let Some(menu) = &mut self.menu {
+            menu.alpha = 0; // it fades in
+            menu.focus();
+        }
+    }
+
+    fn close_menu(&mut self) {
+        self.menu = None;
+    }
+
+    fn menu_has_focus(&self) -> bool {
+        self.menu.as_ref().is_some_and(LayeredWindow::has_focus)
+    }
+
+    fn cursor(&self) -> (i32, i32) {
+        desktop::cursor()
+    }
+
+    fn mouse_down(&self) -> bool {
+        desktop::mouse_down()
     }
 
     fn utc(&self) -> f64 {
@@ -191,6 +197,8 @@ impl Desktop for Host {
     }
 
     fn behind(&mut self, area: Rect) -> Option<Rgb> {
-        self.wallpaper.behind(desktop::monitor_of(self.window.hwnd()).full, area)
+        let middle = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
+        let monitor = desktop::monitor_at(middle, &desktop::monitors())?;
+        self.wallpaper.behind(monitor.full, area)
     }
 }

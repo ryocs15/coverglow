@@ -18,10 +18,11 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_ESCAPE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, HTCLIENT, IDC_ARROW,
+    CS_DBLCLKS, CreateWindowExW, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, WA_INACTIVE,
+    WM_ACTIVATE, WM_KEYDOWN, WS_EX_TOPMOST, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, HTCLIENT, IDC_ARROW,
     IDC_HAND, LoadCursorW, MA_NOACTIVATE, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
     PeekMessageW, QS_ALLINPUT, RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SetCursor, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
@@ -45,9 +46,26 @@ pub enum Event {
     Leave,
     /// Something else took the mouse while the button was down; there will be no Release.
     LostMouse,
+    Key(Key),
+    /// Another window has the keyboard now.
+    FocusLost,
     /// Monitors, resolution or taskbar changed.
     DisplayChange,
     Close,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Key {
+    Escape,
+    Back,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Never takes the keyboard.
+    Desktop,
+    /// Above everything, takes the keyboard while it is open.
+    Popup,
 }
 
 #[derive(Default)]
@@ -57,6 +75,8 @@ struct Mouse {
     /// The left button went down here and is still down.
     held: bool,
     hand: bool,
+    /// Turned so far on the way to the next step of the wheel; a step is 120.
+    wheel: i32,
 }
 
 thread_local! {
@@ -117,14 +137,28 @@ unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
             const CTRL: usize = 8;
             let mut p = POINT { x, y }; // the only one given in screen coordinates
             let _ = unsafe { ScreenToClient(hwnd, &mut p) };
-            let up = (wp.0 >> 16) as i16 > 0;
-            send(Event::Wheel { x: p.x, y: p.y, up, ctrl: wp.0 & CTRL != 0 });
+            let turned = (wp.0 >> 16) as i16 as i32;
+            // touchpads send a step in many small parts
+            let steps = mouse(hwnd, |m| {
+                m.wheel = if m.wheel.signum() == -turned.signum() { turned } else { m.wheel + turned };
+                let steps = m.wheel / 120;
+                m.wheel %= 120;
+                steps
+            });
+            for _ in 0..steps.abs() {
+                send(Event::Wheel { x: p.x, y: p.y, up: steps > 0, ctrl: wp.0 & CTRL != 0 });
+            }
         }
         WM_SETCURSOR if lp.0 as u16 as u32 == HTCLIENT => {
             point_with(mouse(hwnd, |m| m.hand));
             return LRESULT(1);
         }
-        WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize), // the app in front stays there
+        WM_MOUSEACTIVATE if unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32 & WS_EX_NOACTIVATE.0 != 0 => {
+            return LRESULT(MA_NOACTIVATE as isize); // the app in front stays there
+        }
+        WM_KEYDOWN if wp.0 as u16 == VK_ESCAPE.0 => send(Event::Key(Key::Escape)),
+        WM_KEYDOWN if wp.0 as u16 == VK_BACK.0 => send(Event::Key(Key::Back)),
+        WM_ACTIVATE if wp.0 as u16 as u32 == WA_INACTIVE => send(Event::FocusLost),
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => send(Event::DisplayChange),
         WM_CLOSE => send(Event::Close),
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
@@ -155,6 +189,9 @@ pub fn next_event(until: Instant) -> Option<(HWND, Event)> {
                 continue;
             }
         }
+        if EVENTS.with_borrow(|q| !q.is_empty()) {
+            continue; // PeekMessage also delivers sent messages, without telling
+        }
         let left = until.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return None;
@@ -181,14 +218,14 @@ pub struct LayeredWindow {
 }
 
 impl LayeredWindow {
-    /// Off the screen until it is moved. Never takes the keyboard, not in the taskbar or Alt+Tab.
-    pub fn new(class: &str, w: usize, h: usize) -> Result<LayeredWindow> {
+    /// Off the screen until it is moved; not in the taskbar or Alt+Tab.
+    pub fn new(class: &str, kind: Kind, w: usize, h: usize) -> Result<LayeredWindow> {
         let class = HSTRING::from(class);
         // SAFETY: every pointer is to a live local; on an error Drop frees what exists so far
         // (its calls ignore empty handles).
         unsafe {
             let module = GetModuleHandleW(None)?;
-            let kind = WNDCLASSEXW {
+            let wanted = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 style: CS_DBLCLKS,
                 lpfnWndProc: Some(handle),
@@ -196,10 +233,11 @@ impl LayeredWindow {
                 lpszClassName: PCWSTR(class.as_ptr()),
                 ..Default::default()
             };
-            if RegisterClassExW(&kind) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+            if RegisterClassExW(&wanted) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 return Err(Error::from_win32());
             }
-            let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
+            let special = if kind == Kind::Popup { WS_EX_TOPMOST } else { WS_EX_NOACTIVATE };
+            let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | special;
             let (x, y, wide, high) = (-30000, -30000, w as i32, h as i32);
             let hwnd =
                 CreateWindowExW(style, &class, w!("Coverglow"), WS_POPUP, x, y, wide, high, None, None, None, None)?;
@@ -248,6 +286,17 @@ impl LayeredWindow {
     pub fn move_to(&self, x: i32, y: i32) {
         // SAFETY: our own window.
         let _ = unsafe { SetWindowPos(self.hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER) };
+    }
+
+    /// Give this window the keyboard.
+    pub fn focus(&self) {
+        // SAFETY: our own window; Windows may refuse, then the mouse still works.
+        let _ = unsafe { SetForegroundWindow(self.hwnd) };
+    }
+
+    pub fn has_focus(&self) -> bool {
+        // SAFETY: plain call.
+        unsafe { GetForegroundWindow() == self.hwnd }
     }
 
     /// A hand while the mouse is on something clickable, else the arrow.

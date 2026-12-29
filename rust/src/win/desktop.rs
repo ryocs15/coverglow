@@ -13,6 +13,7 @@ use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAtt
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON};
 use windows::Win32::UI::HiDpi::{GetDpiForSystem, PROCESS_SYSTEM_DPI_AWARE, SetProcessDpiAwareness};
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, GA_ROOT, GWLP_HWNDPARENT, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow,
@@ -96,6 +97,30 @@ pub fn keep_visible((x, y): (i32, i32), (w, h): (i32, i32), margin: i32, all: &[
         }
         _ => (x, y),
     }
+}
+
+/// The monitor a point is on, or the nearest one.
+pub fn monitor_at((x, y): (i32, i32), all: &[Monitor]) -> Option<Monitor> {
+    let off = |m: &&Monitor| {
+        let across = (m.full.left - x).max(x - m.full.right + 1).max(0) as i64;
+        let down = (m.full.top - y).max(y - m.full.bottom + 1).max(0) as i64;
+        across * across + down * down
+    };
+    all.iter().min_by_key(off).copied()
+}
+
+/// The mouse on the screen.
+pub fn cursor() -> (i32, i32) {
+    let mut p = POINT::default();
+    // SAFETY: p is a valid place for the result.
+    let _ = unsafe { GetCursorPos(&mut p) };
+    (p.x, p.y)
+}
+
+/// Is the left or right mouse button down, wherever the mouse is?
+pub fn mouse_down() -> bool {
+    // SAFETY: plain calls.
+    [VK_LBUTTON, VK_RBUTTON].iter().any(|k| unsafe { GetAsyncKeyState(k.0 as i32) } < 0)
 }
 
 // ---- place among the windows

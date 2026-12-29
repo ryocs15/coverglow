@@ -192,6 +192,27 @@ impl Panel {
         ((0.0..=PW).contains(&x) && (0.0..=self.vh).contains(&y)).then_some((x, y + self.scroll))
     }
 
+    /// Is this point of the screen on the panel (not on its shadow)?
+    pub fn covers(&self, (x, y): (i32, i32)) -> bool {
+        self.place.is_some_and(|p| self.inside(x - p.pos.0, y - p.pos.1).is_some())
+    }
+
+    /// The middle of the row, button or value with this text, in window pixels.
+    pub fn place_of(&self, rows: &[Row], text: &str) -> Option<(i32, i32)> {
+        let spot = rows.iter().enumerate().find_map(|(i, row)| {
+            let n = match row {
+                Row::Item { label, .. } => (label == text).then_some(0),
+                Row::Quick(buttons) => buttons.iter().position(|b| b.label == text),
+                Row::Choice { options, .. } => options.iter().position(|(name, _)| name == text),
+                _ => None,
+            };
+            n.map(|n| (i, n))
+        })?;
+        let [x0, y0, x1, y1] = self.hits.iter().find(|h| h.spot == spot)?.area;
+        let window = |v: f64| ((v + M) * self.s) as i32;
+        Some((window((x0 + x1) / 2.0), window((y0 + y1) / 2.0 - self.scroll)))
+    }
+
     fn hit(&self, (x, y): (f64, f64)) -> Option<&Hit> {
         let on = |h: &&Hit| {
             let [x0, y0, x1, y1] = h.area;

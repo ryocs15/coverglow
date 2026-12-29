@@ -1,5 +1,7 @@
 //! The widget's life: what happens each tick and on each mouse event, and when to draw.
 
+mod menu;
+
 use crate::config::Config;
 use crate::draw::image::{Rgb, Rgba};
 use crate::draw::painter::{Painter, Style, Ui};
@@ -17,9 +19,9 @@ use crate::player::{LastTrack, Player, TrackState, load_last, save_last};
 use crate::stats::{LiveStats, TrackRef};
 use crate::timing::{FRAME_MS, next_due};
 use crate::widget::{
-    BAR_X0, BAR_X1, Background, CARD_R, Hit, HitBox, LAM, Look, MAIN_H, Song, Strip, TOTAL_H, Track, View, W, Widget,
+    BAR_X0, BAR_X1, Background, CARD_R, Hit, HitBox, LAM, Look, MINI_H, Song, Strip, TOTAL_H, Track, View, W, Widget,
 };
-use crate::win::desktop::{Monitor, Rect, keep_visible};
+use crate::win::desktop::{Monitor, Rect, keep_visible, monitor_at};
 use crate::win::spotify::search_links;
 use crate::win::window::Event;
 use serde_json::{Value, json};
@@ -29,26 +31,30 @@ const SCALE_MIN: f64 = 0.6;
 const SCALE_MAX: f64 = 1.2;
 const SCALE_STEP: f64 = 0.05;
 
-/// A choice in the right-click menu.
+/// The app's windows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuChoice {
-    /// A setting and its new value.
-    Set(&'static str, &'static str),
-    /// A setting that is on or off.
-    Toggle(&'static str),
-    Quit,
+pub enum Pane {
+    Widget,
+    Menu,
 }
 
 /// Everything the app asks of Windows and Spotify; made up in tests.
 pub trait Desktop {
-    // the window
-    fn show(&mut self, img: &Rgba, rows: usize, move_to: Option<(i32, i32)>);
+    // the windows; without a pane it is the widget's
+    fn show(&mut self, pane: Pane, img: &Rgba, rows: usize, move_to: Option<(i32, i32)>);
     fn show_part(&mut self, img: &Rgba, x: i32, y: i32);
     fn alpha(&self) -> u8;
-    fn set_alpha(&mut self, alpha: u8);
+    fn set_alpha(&mut self, pane: Pane, alpha: u8);
     fn position(&self) -> (i32, i32);
     fn move_to(&mut self, x: i32, y: i32);
-    fn set_cursor(&mut self, hand: bool);
+    fn set_cursor(&mut self, pane: Pane, hand: bool);
+    /// A window that is invisible (alpha 0) at first and has the keyboard.
+    fn open_menu(&mut self, size: (usize, usize));
+    fn close_menu(&mut self);
+    fn menu_has_focus(&self) -> bool;
+    /// The mouse on the screen, and whether its left or right button is down.
+    fn cursor(&self) -> (i32, i32);
+    fn mouse_down(&self) -> bool;
     /// Above all windows, or on the desktop below them.
     fn pin(&mut self, on_top: bool);
     fn keep_bottom(&mut self);
@@ -57,7 +63,6 @@ pub trait Desktop {
     fn mouse_on_app(&self) -> bool;
     /// Is this part of the screen behind the window in front?
     fn covered(&self, area: Rect) -> bool;
-    fn menu(&mut self, at: (i32, i32), cfg: &Config) -> Option<MenuChoice>;
     // the rest
     /// Seconds since 1970.
     fn utc(&self) -> f64;
@@ -100,6 +105,7 @@ fn set_defaults(cfg: &Config) {
 #[derive(PartialEq)]
 struct Drawn {
     look: Look,
+    mini: bool,
     track: (u8, String, String, String),
     playing: bool,
     shuffle: bool,
@@ -150,6 +156,16 @@ pub struct App<D> {
     /// The whole picture as last shown.
     frame: Rgba,
     transition: Option<Transition>,
+    /// When the transition's picture was last drawn.
+    transition_drawn: f64,
+    /// Height of the card on the screen, and whether a change of it kept the bottom edge.
+    shown_h: Option<i32>,
+    from_bottom: bool,
+    /// Where the window has to go because of that, with the next picture that fits.
+    move_to: Option<(i32, i32)>,
+    /// Mini mode's scrolling title, since when it scrolls, and how far it was drawn.
+    scrolling: Option<(String, f64, i32)>,
+    menu: Option<menu::Menu>,
 
     last_tick: f64,
     last_saved: f64,
@@ -160,6 +176,14 @@ pub struct App<D> {
     alpha_due: Option<f64>,
     bottom_due: f64,
     quitting: bool,
+}
+
+/// New top edge of a card at `top` whose height changes, and whether its bottom edge stays (in the
+/// lower half of the screen).
+pub fn grow(top: i32, old_h: i32, new_h: i32, work: Rect) -> (i32, bool) {
+    let from_bottom = 2 * top + old_h > work.top + work.bottom;
+    let to = if from_bottom { top + old_h - new_h } else { top };
+    (to.min(work.bottom - new_h).max(work.top), from_bottom)
 }
 
 fn number(cfg: &Config, key: &str, default: f64) -> f64 {
@@ -202,6 +226,7 @@ impl<D: Desktop> App<D> {
         let last = load_last(&paths);
         let mut widget = Widget::new(look, FontDirs::system());
         let (last, cover) = last.map_or((None, None), |(last, cover)| (Some(last), cover));
+        widget.set_mini(is_on(&cfg, "mini"));
         widget.set_cover(cover.and_then(|c| decode(&c)));
         let mut app = App {
             stats: LiveStats::load(&paths.stats),
@@ -230,6 +255,12 @@ impl<D: Desktop> App<D> {
             base: Rgba::new(0, 0, [0; 4]),
             frame: Rgba::new(0, 0, [0; 4]),
             transition: None,
+            transition_drawn: f64::NEG_INFINITY,
+            shown_h: None,
+            from_bottom: false,
+            move_to: None,
+            scrolling: None,
+            menu: None,
             last_tick: now,
             last_saved: 0.0,
             last_look_around: f64::NEG_INFINITY,
@@ -239,9 +270,10 @@ impl<D: Desktop> App<D> {
             bottom_due: now + 1.5,
             quitting: false,
         };
-        app.d.set_alpha(app.target_alpha());
+        let alpha = app.target_alpha();
+        app.d.set_alpha(Pane::Widget, alpha);
         app.render(now);
-        app.place();
+        app.place(true);
         app.d.pin(text(&app.cfg, "mode") == "top");
         app
     }
@@ -268,17 +300,22 @@ impl<D: Desktop> App<D> {
 
     /// Width and height of the card on the screen.
     fn card(&self) -> (i32, i32) {
-        (py_round(W * self.scale()) as i32, py_round(MAIN_H * self.scale()) as i32)
+        (py_round(W * self.scale()) as i32, py_round(self.widget.height() * self.scale()) as i32)
     }
 
-    /// Put the window at its saved place, or to the top right; where it can be reached.
-    fn place(&mut self) {
+    /// Put the window at its saved place, or at first to the top right; where it can be reached.
+    fn place(&mut self, first: bool) {
         let (monitors, s) = (self.d.monitors(), self.scale());
         let right = monitors.first().map_or(1920, |m| m.full.right);
         let card = self.card();
         let saved = |key, default: f64| number(&self.cfg, key, default) as i32;
-        let x = saved("x", (right - card.0) as f64 - py_round(32.0 * s));
-        let y = saved("y", py_round(48.0 * s));
+        let usual = if first {
+            ((right - card.0) as f64 - py_round(32.0 * s), py_round(48.0 * s))
+        } else {
+            let (x, y) = self.d.position();
+            (x as f64, y as f64)
+        };
+        let (x, y) = (saved("x", usual.0), saved("y", usual.1));
         let (x, y) = keep_visible((x, y), card, py_round(30.0 * s) as i32, &monitors);
         self.d.move_to(x, y);
     }
@@ -287,7 +324,8 @@ impl<D: Desktop> App<D> {
 
     /// When wake() wants to be called next.
     pub fn due(&self) -> f64 {
-        let others = [self.leave_due, self.alpha_due].into_iter().flatten();
+        let menu = self.menu.as_ref().map(menu::Menu::due);
+        let others = [self.leave_due, self.alpha_due, menu].into_iter().flatten();
         others.fold(self.tick_due.min(self.bottom_due), f64::min)
     }
 
@@ -308,6 +346,7 @@ impl<D: Desktop> App<D> {
                     app.d.keep_bottom();
                 }
             }
+            app.wake_menu(now);
             if app.tick_due <= now {
                 let due = app.tick_due;
                 app.tick_due = next_due(due, now, 200.0); // stands if this tick fails
@@ -366,10 +405,11 @@ impl<D: Desktop> App<D> {
         let (r, turning) = play_radius(self.play_r, dt, playing);
         self.play_r = r;
         let level = is_on(&self.cfg, "react").then_some(self.level.value);
-        moving |= self.wave.step(dt, playing && is_on(&self.cfg, "wave"), level) | turning;
+        let waving = playing && is_on(&self.cfg, "wave") && !is_on(&self.cfg, "mini");
+        moving |= self.wave.step(dt, waving, level) | turning;
 
         self.render(now);
-        moving |= self.step_transition(now);
+        moving |= self.step_transition(now) | self.scroll_title(now);
         let top = text(&self.cfg, "mode") == "top";
         if moving && !top && !self.inside && self.drag_seek.is_none() && self.transition.is_none() {
             let ((x, y), (w, h)) = (self.d.position(), self.card());
@@ -419,7 +459,8 @@ impl<D: Desktop> App<D> {
             self.cfg.remove("vol_restore");
             self.cfg.save();
         }
-        let react = playing && is_on(&self.cfg, "react") && is_on(&self.cfg, "wave");
+        let on = |key| is_on(&self.cfg, key);
+        let react = playing && on("react") && on("wave") && !on("mini");
         let peak = react.then(|| self.d.peak(now, &["spotify.exe"]));
         self.level.step(now, peak);
     }
@@ -454,30 +495,14 @@ impl<D: Desktop> App<D> {
         self.colors.start(old, new);
     }
 
-    fn choose(&mut self, key: &str, value: &str) {
-        self.cfg.set(key, value.into());
-        self.cfg.save();
-        match key {
-            "theme" | "accent" => {
-                self.light = is_light(&self.cfg, &self.d);
-                self.fade_colors();
-            }
-            _ => {
-                self.colors.stop();
-                self.widget.set_look(self.look());
-            }
-        }
-        self.version += 1;
-    }
-
     fn set_scale(&mut self, scale: f64, now: f64) {
         let scale = py_round_to(scale.clamp(SCALE_MIN, SCALE_MAX), 2);
         if (scale - number(&self.cfg, "scale", 0.85)).abs() < 0.001 {
             return;
         }
+        self.finish_transition(); // made for the old size
         self.cfg.set("scale", scale.into());
         self.cfg.save();
-        self.transition = None; // made for the old size
         self.widget.set_look(self.look());
         self.render(now);
     }
@@ -492,7 +517,7 @@ impl<D: Desktop> App<D> {
         let due = self.alpha_due.take();
         if current != target {
             let next = next_alpha(current, target, ms);
-            self.d.set_alpha(next);
+            self.d.set_alpha(Pane::Widget, next);
             if next != target {
                 self.alpha_due = Some(next_due(due.unwrap_or(now), now, ms));
             }
@@ -511,35 +536,78 @@ impl<D: Desktop> App<D> {
 
     // ---- drawing
 
+    /// Corner radius of the card on the screen.
+    fn corner(&self) -> f64 {
+        let look = self.look();
+        let r = if is_on(&self.cfg, "mini") { MINI_H / 2.0 } else { CARD_R } * look.scale;
+        if look.ui == Ui::Shadcn { r.min(Style::new(look.ui, look.scale).r) } else { r }
+    }
+
+    /// Let the next tick come at once.
+    fn hurry(&mut self, now: f64) {
+        self.tick_due = self.tick_due.min(now);
+    }
+
+    fn toggle_mini(&mut self, now: f64) {
+        self.change_view(now, 0.26, |app| {
+            let mini = !is_on(&app.cfg, "mini");
+            app.cfg.set("mini", mini.into());
+            app.cfg.save();
+            app.hover = None;
+            app.widget.set_mini(mini);
+        });
+        self.render(now);
+    }
+
     /// Change something big with a cross-fade from the old view to the new one.
     fn change_view(&mut self, now: f64, seconds: f64, change: impl FnOnce(&mut Self)) {
-        let old = self.frame.clone();
+        self.finish_transition();
+        let (old, old_h, old_r) = (self.frame.clone(), self.shown_h, self.corner());
         change(self);
-        if old.data.is_empty() {
-            return;
-        }
-        let (width, h) = self.card();
-        let s = self.scale();
-        let cap = if self.look().ui == Ui::Shadcn { Style::new(Ui::Shadcn, s).r } else { f64::INFINITY };
-        let r = (CARD_R * s).min(cap);
-        self.transition = None;
+        let Some(old_h) = old_h else { return };
         self.compose(now);
-        let (w, h) = (width as usize, h as usize);
-        self.transition = Some(Transition::new(&old, h, &self.frame, h, w, (r, r), false, seconds, now));
+        let (width, h) = self.card();
+        let radii = (old_r, self.corner());
+        let sizes = (old_h as usize, h as usize);
+        let from_bottom = self.from_bottom && h != old_h;
+        let t = Transition::new(&old, sizes.0, &self.frame, sizes.1, width as usize, radii, from_bottom, seconds, now);
+        self.transition = Some(t);
+        self.step_transition(now);
+        self.hurry(now);
     }
 
     /// Show the next picture of a cross-fade; false if there is none.
     fn step_transition(&mut self, now: f64) -> bool {
-        let Some(t) = self.transition.take() else { return false };
+        let Some(t) = &self.transition else { return false };
+        if self.transition_drawn == now {
+            return true;
+        }
+        self.transition_drawn = now;
         let mut painter = Painter::new(Style::new(self.look().ui, self.scale()));
         let (img, done) = t.frame(&mut painter, now);
         if done {
-            self.show_frame();
+            self.finish_transition();
         } else {
-            self.d.show(&img, img.h, None);
-            self.transition = Some(t);
+            // a growing card is at its new place from the first picture, a shrinking one with the last
+            let to = if t.grows() { self.take_move() } else { None };
+            self.d.show(Pane::Widget, &img, img.h + 2, to);
         }
         true
+    }
+
+    fn finish_transition(&mut self) {
+        if self.transition.take().is_some() {
+            self.show_frame();
+        }
+    }
+
+    /// The place the window has to go to, which is then its saved one.
+    fn take_move(&mut self) -> Option<(i32, i32)> {
+        let to = self.move_to.take()?;
+        self.cfg.set("x", to.0.into());
+        self.cfg.set("y", to.1.into());
+        self.cfg.save();
+        Some(to)
     }
 
     fn rows(&self) -> usize {
@@ -547,8 +615,8 @@ impl<D: Desktop> App<D> {
     }
 
     fn show_frame(&mut self) {
-        let rows = self.rows();
-        self.d.show(&self.frame, rows, None);
+        let (rows, to) = (self.rows(), self.take_move());
+        self.d.show(Pane::Widget, &self.frame, rows, to);
     }
 
     /// Draw what changed since the last time.
@@ -562,6 +630,34 @@ impl<D: Desktop> App<D> {
         } else if let Some(strip) = strip {
             self.d.show_part(&strip, 0, self.widget.strip_y());
         }
+    }
+
+    /// The card has another height: in the lower half of the screen it keeps its bottom edge, and
+    /// it never goes under the taskbar.
+    fn note_height(&mut self) {
+        let h = self.card().1;
+        let old = self.shown_h.replace(h);
+        let Some(old) = old.filter(|old| *old != h && self.drag_window.is_none()) else { return };
+        let (x, y) = self.d.position();
+        if let Some(m) = monitor_at((x + self.card().0 / 2, y + old / 2), &self.d.monitors()) {
+            let (top, from_bottom) = grow(y, old, h, m.work);
+            self.from_bottom = from_bottom;
+            self.move_to = (top != y).then_some((x, top));
+        }
+    }
+
+    /// Move mini mode's long title on; false if there is none.
+    fn scroll_title(&mut self, now: f64) -> bool {
+        let Some((_, since, drawn)) = &mut self.scrolling else { return false };
+        let to = self.widget.marquee_offset(now - *since).unwrap_or(0);
+        if to != *drawn && self.transition.is_none() {
+            *drawn = to;
+            if let Some((img, x, y)) = self.widget.marquee(&self.base, to) {
+                self.frame.paste(&img, x, y);
+                self.d.show_part(&img, x, y);
+            }
+        }
+        true
     }
 
     /// Bring self.frame up to date. Returns whether all of it is new, or else a new strip.
@@ -583,6 +679,7 @@ impl<D: Desktop> App<D> {
         let volume = self.volume_shown.map(|(v, _)| v);
         let drawn = Drawn {
             look,
+            mini: is_on(&self.cfg, "mini"),
             track: (kind, song.title.into(), song.artist.into(), song.album.into()),
             playing,
             shuffle,
@@ -617,6 +714,7 @@ impl<D: Desktop> App<D> {
             };
             (self.base, self.hits) = self.widget.base(&view, size);
             self.drawn = Some(drawn);
+            self.note_height();
         }
 
         let (pos, end) = self.player.position(now, self.d.utc());
@@ -644,15 +742,34 @@ impl<D: Desktop> App<D> {
         let strip = self.widget.strip(&self.base, &strip);
         if whole {
             self.frame = self.base.clone();
+            self.start_scrolling(now);
         }
         self.frame.paste(&strip, 0, self.widget.strip_y());
         (whole, Some(strip))
     }
 
+    /// After a new base: the title goes on scrolling where it was, if it is the same.
+    fn start_scrolling(&mut self, now: f64) {
+        let title = match self.player.track() {
+            Track::Live(s) | Track::Offline(s) => s.title.to_string(),
+            Track::None => String::new(),
+        };
+        let since = self.scrolling.take().filter(|(old, ..)| *old == title).map_or(now, |(_, since, _)| since);
+        if let Some(offset) = self.widget.marquee_offset(now - since) {
+            if let Some((img, x, y)) = self.widget.marquee(&self.base, offset) {
+                self.frame.paste(&img, x, y);
+            }
+            self.scrolling = Some((title, since, offset));
+        }
+    }
+
     // ---- mouse
 
-    pub fn event(&mut self, e: Event, now: f64) {
-        self.guarded(|app| app.handle(e, now));
+    pub fn event(&mut self, pane: Pane, e: Event, now: f64) {
+        self.guarded(|app| match pane {
+            Pane::Widget => app.handle(e, now),
+            Pane::Menu => app.menu_event(e, now),
+        });
     }
 
     fn handle(&mut self, e: Event, now: f64) {
@@ -678,6 +795,8 @@ impl<D: Desktop> App<D> {
                 // a fast second click on a button counts as another one
                 if self.hit(x, y).is_some() {
                     self.press(x, y, screen, now);
+                } else {
+                    self.toggle_mini(now);
                 }
             }
             Event::Release { x, y } => self.release(x, y, now),
@@ -685,23 +804,13 @@ impl<D: Desktop> App<D> {
                 self.drag_seek = None;
                 self.pressed = None;
                 self.drop_window();
+                self.set_hover(None, now);
                 self.render(now);
             }
-            Event::RightClick { screen } => match self.d.menu(screen, &self.cfg) {
-                Some(MenuChoice::Set(key, value)) => {
-                    self.choose(key, value);
-                    self.render(now);
-                }
-                Some(MenuChoice::Toggle(key)) => {
-                    self.cfg.set(key, (!is_on(&self.cfg, key)).into());
-                    self.cfg.save();
-                }
-                Some(MenuChoice::Quit) => self.quitting = true,
-                None => {}
-            },
+            Event::RightClick { screen } => self.open_menu(screen, now),
             Event::Wheel { x, y, up, ctrl } => self.wheel(x, y, up, ctrl, now),
-            Event::DisplayChange if self.drag_window.is_none() => self.place(),
-            Event::DisplayChange => {}
+            Event::DisplayChange if self.drag_window.is_none() => self.place(false),
+            Event::DisplayChange | Event::Key(_) | Event::FocusLost => {}
             Event::Close => self.quitting = true,
         }
     }
@@ -725,7 +834,7 @@ impl<D: Desktop> App<D> {
     fn set_hover(&mut self, hover: Option<Hit>, now: f64) {
         if hover != self.hover {
             self.hover = hover;
-            self.d.set_cursor(hover.is_some());
+            self.d.set_cursor(Pane::Widget, hover.is_some());
             self.render(now);
         }
     }
@@ -753,6 +862,7 @@ impl<D: Desktop> App<D> {
         } else {
             self.drop_window();
         }
+        self.set_hover(self.hit(x, y), now); // outside: Windows doesn't tell again that it left
         self.render(now);
     }
 
