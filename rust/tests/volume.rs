@@ -73,10 +73,12 @@ fn no_session_means_no_volume() {
 fn sessions_are_not_listed_every_frame() {
     let (mut v, programs) = volume(vec![fake("spotify.exe", 0.5, 0.5)]);
     for i in 0..120 {
-        (v.peak(i as f64 / 60.0, &["spotify.exe"]), v.get(i as f64 / 60.0));
+        v.peak(i as f64 / 60.0, &["spotify.exe"]);
+        v.get(i as f64 / 60.0);
     }
     assert_eq!(programs.1.get(), 2); // once for the volume, once for the peaks
-    (v.get(3.1), v.peak(3.1, &["spotify.exe"]));
+    v.get(3.1);
+    v.peak(3.1, &["spotify.exe"]);
     assert_eq!(programs.1.get(), 3); // the volume's list is older than 3 s, the peaks' not 8 s
 }
 
@@ -84,7 +86,8 @@ fn sessions_are_not_listed_every_frame() {
 fn lost_sessions_are_looked_up_again() {
     let old = fake("spotify.exe", 0.5, 0.5);
     let (mut v, programs) = volume(vec![old.clone()]);
-    (v.get(0.0), v.peak(0.0, &["spotify.exe"]));
+    v.get(0.0);
+    v.peak(0.0, &["spotify.exe"]);
     old.gone.set(true); // headphones pulled out
     *programs.0.borrow_mut() = vec![fake("spotify.exe", 0.2, 0.9)];
     assert_eq!(v.get(0.1), Some(0.2_f32 as f64));

@@ -216,8 +216,7 @@ impl LayeredWindow {
                 bits: std::ptr::null_mut(),
                 used: 0,
             };
-            let mut info = BITMAPINFO::default();
-            info.bmiHeader = BITMAPINFOHEADER {
+            let header = BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
                 biWidth: wide,
                 biHeight: -high, // rows from the top
@@ -225,6 +224,7 @@ impl LayeredWindow {
                 biBitCount: 32,
                 ..Default::default()
             };
+            let info = BITMAPINFO { bmiHeader: header, ..Default::default() };
             let mut bits: *mut c_void = std::ptr::null_mut();
             window.bitmap = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
             window.bits = bits.cast();

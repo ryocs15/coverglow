@@ -59,7 +59,15 @@ tempfile = "3"
 
 [build-dependencies]
 cc = "1"
+embed-resource = "3"
 
 # the drawing tests compare millions of pixels
 [profile.test]
 opt-level = 2
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+# a panic must not end the widget: panic = "abort" would
+panic = "unwind"

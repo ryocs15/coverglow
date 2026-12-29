@@ -1,4 +1,4 @@
-//! Compiles FreeType 2.14.3, the version inside the Pillow that the Python app draws text with.
+//! Gives the exe its icon and version, and compiles FreeType 2.14.3, the version inside the Pillow that the Python app draws text with.
 //! Other versions hint Geist and Poppins differently.
 
 fn main() {
@@ -17,4 +17,9 @@ fn main() {
         .opt_level(2)
         .warnings(false)
         .compile("coverglow_freetype");
+
+    println!("cargo:rerun-if-changed=coverglow.rc");
+    embed_resource::compile_for("coverglow.rc", ["Coverglow"], embed_resource::NONE)
+        .manifest_required()
+        .expect("the Windows SDK's rc.exe is needed for the icon");
 }

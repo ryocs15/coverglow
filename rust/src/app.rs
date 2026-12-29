@@ -248,6 +248,10 @@ impl<D: Desktop> App<D> {
         &self.cfg
     }
 
+    pub fn host(&mut self) -> &mut D {
+        &mut self.d
+    }
+
     pub fn quitting(&self) -> bool {
         self.quitting
     }

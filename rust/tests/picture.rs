@@ -24,7 +24,7 @@ fn pictures_decode_like_pillow() {
 fn broken_pictures_are_none() {
     let f = common::fixture("picture");
     let jpeg = f.pixels(&f.cases[0]["file"]).2;
-    let noise: Vec<u8> = (0..3000u32).map(|i| (i * 7919 >> 3) as u8).collect();
+    let noise: Vec<u8> = (0..3000u32).map(|i| ((i * 7919) >> 3) as u8).collect();
     for bytes in [&[][..], &jpeg[..20], &noise, b"not a picture"] {
         assert!(decode(bytes).is_none());
     }

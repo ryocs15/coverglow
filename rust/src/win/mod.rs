@@ -1,6 +1,7 @@
 //! Talking to Windows.
 
 pub mod desktop;
+pub mod host;
 pub mod spotify;
 pub mod startup;
 pub mod window;
