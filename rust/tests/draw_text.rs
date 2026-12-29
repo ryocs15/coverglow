@@ -3,10 +3,9 @@ mod common;
 use coverglow::draw::image::Rgba;
 use coverglow::draw::painter::Ui;
 use coverglow::draw::text::{Anchor, FontDirs, IconFont, TextFont, Weight, fit_text, wrap_text};
-use std::path::Path;
 
 fn dirs() -> FontDirs {
-    FontDirs::new(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../fonts"))
+    FontDirs::system()
 }
 
 #[test]
@@ -66,21 +65,24 @@ fn fonts_key(c: &serde_json::Value) -> String {
 #[test]
 fn a_missing_font_falls_back() {
     let empty = tempfile::tempdir().unwrap();
-    let nowhere = FontDirs { windows: empty.path().into(), bundled: empty.path().into() };
+    let nowhere = FontDirs { windows: empty.path().into() };
     let mut img = Rgba::new(80, 30, [0; 4]);
-    let mut font = TextFont::new(&nowhere, Ui::Shadcn, Weight::Regular, 14.0, 1.0);
+    let mut font = TextFont::new(&nowhere, Ui::Material, Weight::Regular, 14.0, 1.0);
     font.draw(&mut img, 2.0, 2.0, "Tidal 夜 🎵", [255; 4], Anchor::LA);
     IconFont::new(&nowhere, 18.0, 1.0).draw(&mut img, 40.0, 15.0, '\u{E769}', [255; 3]);
     assert_eq!(font.length("Tidal"), 0.0);
     assert!(font.asc > 0 && img.data.iter().all(|v| *v == 0));
     assert_eq!(wrap_text("a b", &mut font, 10.0, 2), ["a b"]);
 
-    // Windows 10 has no Segoe Fluent Icons, and a build may lack the bundled fonts
+    // Geist and Poppins are part of the program
+    assert!(TextFont::new(&nowhere, Ui::Neu, Weight::Regular, 14.0, 1.0).length("Tidal") > 0.0);
+
+    // Windows 10 has no Segoe Fluent Icons; Segoe UI Semibold may be missing
     let windows = dirs().windows;
     for name in ["segoeui.ttf", "segmdl2.ttf"] {
         std::fs::copy(windows.join(name), empty.path().join(name)).unwrap();
     }
-    let mut font = TextFont::new(&nowhere, Ui::Neu, Weight::Semibold, 14.0, 1.0);
+    let mut font = TextFont::new(&nowhere, Ui::Material, Weight::Semibold, 14.0, 1.0);
     let mut segoe = TextFont::new(&dirs(), Ui::Material, Weight::Regular, 14.0, 1.0);
     assert_eq!(font.length("Tidal Lines"), segoe.length("Tidal Lines"));
     IconFont::new(&nowhere, 18.0, 1.0).draw(&mut img, 40.0, 15.0, '\u{E769}', [255; 3]);

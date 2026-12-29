@@ -77,3 +77,16 @@ fn one_painter_draws_all_states_in_any_order() {
     let order = (0..n).map(|i| &f.cases[i * 77 % n]);
     report(order.filter_map(|c| check(&mut w, &f, c).err().map(|e| format!("{}: {e}", c["name"]))).collect(), n);
 }
+
+#[test]
+fn an_impossible_progress_does_not_crash() {
+    let f = common::fixture("widget");
+    let c = &f.cases[0];
+    let mut w = widget();
+    states::prepare(&mut w, &f, c);
+    let (base, _) = w.base(&states::view(c), states::size(c));
+    let mut strip = |frac| w.strip(&base, &coverglow::widget::Strip { frac, ..states::strip(c) });
+    let (empty, full) = (strip(0.0), strip(1.0));
+    assert!(strip(f64::INFINITY) == full && strip(7.0) == full && strip(-3.0) == empty);
+    strip(f64::NAN);
+}

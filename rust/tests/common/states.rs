@@ -8,7 +8,6 @@ use coverglow::lang::Lang;
 use coverglow::palette::accent;
 use coverglow::widget::{Background, Hit, Look, Song, Strip, Track, View, Widget};
 use serde_json::{Value, json};
-use std::path::Path;
 
 pub fn text(v: &Value) -> &str {
     v.as_str().unwrap()
@@ -43,8 +42,7 @@ pub fn look(v: &Value) -> Look {
 }
 
 pub fn widget() -> Widget {
-    let dirs = FontDirs::new(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../fonts"));
-    Widget::new(look(&json!({"ui": "material", "accent": "auto", "bg": "solid", "scale": 1.0})), dirs)
+    Widget::new(look(&json!({"ui": "material", "accent": "auto", "bg": "solid", "scale": 1.0})), FontDirs::system())
 }
 
 /// Look, cover and wallpaper of a state.

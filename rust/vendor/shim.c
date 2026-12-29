@@ -36,13 +36,25 @@ static void close_file(FT_Stream s) {
 
 int cg_init(FT_Library *lib) { return FT_Init_FreeType(lib); }
 
+static int set_size(FT_Face face, unsigned px, CgMetrics *m) {
+    if (FT_Set_Pixel_Sizes(face, 0, px)) {
+        FT_Done_Face(face);
+        return 1;
+    }
+    m->ascender = (int)face->size->metrics.ascender;
+    m->descender = (int)face->size->metrics.descender;
+    m->kerning = FT_HAS_KERNING(face) != 0;
+    return 0;
+}
+
 /* Opens by wide path: FreeType's own function can't open one with letters outside the ANSI code
  * page. The file is read as needed, not loaded whole (some fallback fonts are 20 MB). */
 int cg_open(FT_Library lib, const wchar_t *path, unsigned px, FT_Face *face, CgMetrics *m) {
     FT_Open_Args args = {0};
     FT_Stream s;
     FILE *f;
-    if (_wfopen_s(&f, path, L"rb") || !f) {
+    /* N: programs the app starts don't get the handle (they would keep the font file locked) */
+    if (_wfopen_s(&f, path, L"rbN") || !f) {
         return 1;
     }
     s = (FT_Stream)calloc(1, sizeof(*s));
@@ -60,14 +72,12 @@ int cg_open(FT_Library lib, const wchar_t *path, unsigned px, FT_Face *face, CgM
     if (FT_Open_Face(lib, &args, 0, face)) {
         return 1; /* FreeType has closed the stream */
     }
-    if (FT_Set_Pixel_Sizes(*face, 0, px)) {
-        FT_Done_Face(*face);
-        return 1;
-    }
-    m->ascender = (int)(*face)->size->metrics.ascender;
-    m->descender = (int)(*face)->size->metrics.descender;
-    m->kerning = FT_HAS_KERNING(*face) != 0;
-    return 0;
+    return set_size(*face, px, m);
+}
+
+/* A font in memory; the data must outlive the face. */
+int cg_open_memory(FT_Library lib, const unsigned char *data, long size, unsigned px, FT_Face *face, CgMetrics *m) {
+    return FT_New_Memory_Face(lib, data, size, 0, face) || set_size(*face, px, m);
 }
 
 void cg_close(FT_Face face) { FT_Done_Face(face); }

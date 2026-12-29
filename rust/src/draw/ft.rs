@@ -2,7 +2,7 @@
 //! (_imagingft.c: text_layout_fallback, bounding_box_and_anchors, font_render_impl).
 
 use std::collections::HashMap;
-use std::ffi::{c_int, c_uint, c_void};
+use std::ffi::{c_int, c_long, c_uint, c_void};
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
@@ -36,6 +36,14 @@ struct Metrics {
 unsafe extern "C" {
     fn cg_init(lib: *mut *mut c_void) -> c_int;
     fn cg_open(lib: *mut c_void, path: *const u16, px: c_uint, face: *mut *mut c_void, m: *mut Metrics) -> c_int;
+    fn cg_open_memory(
+        lib: *mut c_void,
+        data: *const u8,
+        size: c_long,
+        px: c_uint,
+        face: *mut *mut c_void,
+        m: *mut Metrics,
+    ) -> c_int;
     fn cg_close(face: *mut c_void);
     fn cg_index(face: *mut c_void, ch: c_uint) -> c_uint;
     fn cg_kerning(face: *mut c_void, left: c_uint, right: c_uint) -> c_int;
@@ -102,10 +110,22 @@ impl Drop for Face {
 impl Face {
     pub fn open(path: &Path, px: u32) -> Option<Face> {
         let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+        // SAFETY: wide is a null-terminated path that lives through the call.
+        Face::with(|lib, face, metrics| unsafe { cg_open(lib, wide.as_ptr(), px, face, metrics) })
+    }
+
+    /// A font that is part of the program.
+    pub fn from_static(data: &'static [u8], px: u32) -> Option<Face> {
+        // SAFETY: the data is never freed, so it outlives the face.
+        Face::with(|lib, face, metrics| unsafe {
+            cg_open_memory(lib, data.as_ptr(), data.len() as c_long, px, face, metrics)
+        })
+    }
+
+    fn with(open: impl FnOnce(*mut c_void, &mut *mut c_void, &mut Metrics) -> c_int) -> Option<Face> {
         let lib = library();
         let (mut face, mut metrics) = (ptr::null_mut(), Metrics::default());
-        // SAFETY: wide is a null-terminated path; face and metrics are valid places for results.
-        let ok = !lib.0.is_null() && unsafe { cg_open(lib.0, wide.as_ptr(), px, &mut face, &mut metrics) } == 0;
+        let ok = !lib.0.is_null() && open(lib.0, &mut face, &mut metrics) == 0;
         ok.then(|| Face { face, metrics, glyphs: HashMap::new() }) // not then_some: dropping a Face takes the lock
     }
 

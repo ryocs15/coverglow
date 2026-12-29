@@ -386,7 +386,7 @@ impl Widget {
         let mut img = base.crop(0, top, py_round(self.x(W)) as i32, bottom);
         let cy = self.x(BAR_CY) - top as f64;
         let (x0, x1) = (self.x(BAR_X0), self.x(BAR_X1));
-        let at = x0 + (x1 - x0) * s.frac;
+        let at = x0 + (x1 - x0) * s.frac.clamp(0.0, 1.0);
         let (wide, high) = if s.active { (6.0, 26.0) } else { (4.0, 20.0) };
         let gap = self.x(5.0 + wide / 2.0);
         let primary = self.pal["primary"];

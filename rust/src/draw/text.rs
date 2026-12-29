@@ -7,24 +7,28 @@ use crate::log::log_error;
 use crate::num::{py_round, py_round_to};
 use crate::palette::Rgb as Color;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use unicode_normalization::char::canonical_combining_class;
 
+/// Where Windows keeps its fonts.
 #[derive(Clone, Debug)]
 pub struct FontDirs {
-    /// Windows' own fonts.
     pub windows: PathBuf,
-    /// Geist and Poppins, which come with the app.
-    pub bundled: PathBuf,
 }
 
 impl FontDirs {
-    pub fn new(bundled: &Path) -> FontDirs {
+    pub fn system() -> FontDirs {
         let windows = std::env::var_os("WINDIR").map_or_else(|| r"C:\Windows".into(), PathBuf::from);
-        FontDirs { windows: windows.join("Fonts"), bundled: bundled.into() }
+        FontDirs { windows: windows.join("Fonts") }
     }
 }
+
+// Geist (github.com/vercel/geist-font) and Poppins (github.com/itfoundry/Poppins), OFL-1.1
+const GEIST: &[u8] = include_bytes!("../../../fonts/Geist-Regular.ttf");
+const GEIST_SEMIBOLD: &[u8] = include_bytes!("../../../fonts/Geist-SemiBold.ttf");
+const POPPINS_LIGHT: &[u8] = include_bytes!("../../../fonts/Poppins-Light.ttf");
+const POPPINS_MEDIUM: &[u8] = include_bytes!("../../../fonts/Poppins-Medium.ttf");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
@@ -113,13 +117,15 @@ impl TextFont {
         let bold = weight == Weight::Semibold;
         let segoe = dirs.windows.join(if bold { "seguisb.ttf" } else { "segoeui.ttf" });
         let own = match (ui, bold) {
-            (Ui::Material, _) => segoe.clone(),
-            (Ui::Shadcn, false) => dirs.bundled.join("Geist-Regular.ttf"),
-            (Ui::Shadcn, true) => dirs.bundled.join("Geist-SemiBold.ttf"),
-            (Ui::Neu, false) => dirs.bundled.join("Poppins-Light.ttf"),
-            (Ui::Neu, true) => dirs.bundled.join("Poppins-Medium.ttf"),
+            (Ui::Material, _) => None,
+            (Ui::Shadcn, false) => Some(GEIST),
+            (Ui::Shadcn, true) => Some(GEIST_SEMIBOLD),
+            (Ui::Neu, false) => Some(POPPINS_LIGHT),
+            (Ui::Neu, true) => Some(POPPINS_MEDIUM),
         };
-        let main = [own, segoe, dirs.windows.join("segoeui.ttf")].iter().find_map(|p| Face::open(p, size));
+        let main = own
+            .and_then(|data| Face::from_static(data, size))
+            .or_else(|| [segoe, dirs.windows.join("segoeui.ttf")].iter().find_map(|p| Face::open(p, size)));
         if main.is_none() {
             log_error("no font for the text: segoeui.ttf can't be opened");
         }
@@ -141,8 +147,8 @@ impl TextFont {
     fn face(&mut self, font: Option<usize>) -> Option<&mut Face> {
         let Some(i) = font else { return self.main.as_mut() };
         let (regular, bold, _) = FALLBACK[i];
-        let path = self.windows.join(if self.bold { bold } else { regular });
-        self.fallback[i].get_or_insert_with(|| Face::open(&path, self.size)).as_mut()
+        let name = if self.bold { bold } else { regular };
+        self.fallback[i].get_or_insert_with(|| Face::open(&self.windows.join(name), self.size)).as_mut()
     }
 
     fn has(&mut self, font: Option<usize>, c: char) -> bool {

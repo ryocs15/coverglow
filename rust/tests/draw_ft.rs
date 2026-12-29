@@ -43,3 +43,28 @@ fn a_file_that_is_no_font_does_not_open() {
     assert!(Face::open(Path::new("Cargo.toml"), 12).is_none());
     assert!(Face::open(Path::new("no such file.ttf"), 12).is_none());
 }
+
+#[test]
+fn a_started_program_does_not_keep_the_font_open() {
+    // Spotify and the update installer are started by the app and may outlive it
+    let dir = tempfile::tempdir().unwrap();
+    let font = dir.path().join("font.ttf");
+    std::fs::copy("../fonts/Geist-Regular.ttf", &font).unwrap();
+    let face = Face::open(&font, 12).unwrap();
+    let mut program = std::process::Command::new("ping").args(["-n", "3", "127.0.0.1"])
+        .stdout(std::process::Stdio::null()).spawn().unwrap();
+    drop(face);
+    let deleted = std::fs::remove_file(&font);
+    program.kill().unwrap();
+    program.wait().unwrap();
+    deleted.unwrap();
+}
+
+#[test]
+fn a_font_in_memory_is_the_same_font() {
+    let data = include_bytes!("../../fonts/Geist-Regular.ttf");
+    let mut memory = Face::from_static(data, 19).unwrap();
+    let mut file = Face::open(Path::new("../fonts/Geist-Regular.ttf"), 19).unwrap();
+    assert_eq!(memory.mask("Tidal Lines", (0.0, 0.0)), file.mask("Tidal Lines", (0.0, 0.0)));
+    assert!(Face::from_static(b"no font", 19).is_none());
+}
