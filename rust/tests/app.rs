@@ -15,7 +15,7 @@ use coverglow::app::dialog::Open;
 use coverglow::dialog::alarm::Spot;
 use coverglow::dialog::{Dialog, Field, Kind};
 use coverglow::palette::Rgb as Color;
-use coverglow::win::ask::{Answer, Ask};
+use coverglow::win::ask::{Answer, Ask, Sign};
 use coverglow::win::hotkeys::Shortcut;
 use coverglow::win::window::{Event, Key};
 use coverglow::net::{Http, Method, Net, Request};
@@ -1529,6 +1529,142 @@ fn the_magnifier_opens_it() {
     t.open_menu();
     t.choose("Search history…");
     assert!(t.is_open(Kind::History) && !t.menu_open());
+}
+
+// ---- import
+
+/// An export as Spotify sends it, and the app with its Account page's Import chosen.
+fn importing(dir: TempDir, export: &str) -> (Test, std::path::PathBuf) {
+    let file = dir.path().join("StreamingHistory0.json");
+    std::fs::write(&file, export).unwrap();
+    let mut t = start_in(dir, json!({"show_queue": true, "queue_collapsed": true}), TrackState::default());
+    t.pass(1.0);
+    choose_import(&mut t);
+    (t, file)
+}
+
+fn choose_import(t: &mut Test) {
+    t.open_menu();
+    t.choose(&en("mn_account"));
+    t.choose(&en("m_import"));
+}
+
+fn told(t: &Test, sign: Sign, text: &str) -> bool {
+    matches!(t.w().asked.last(), Some(Ask::Tell { text: said, sign: s, .. }) if *s == sign && said.contains(text))
+}
+
+const EXPORT: &str = r#"[{"endTime": "2024-06-01 12:00", "msPlayed": 7200000, "trackName": "S", "artistName": "A"},
+    {"endTime": "2025-06-01 12:00", "msPlayed": 3600000, "trackName": "Old", "artistName": "A"}]"#;
+
+fn answer(t: &mut Test, a: Answer) {
+    t.set().answer = Some(a);
+}
+
+#[test]
+fn an_import_shows_the_stats() {
+    let (mut t, file) = importing(tempfile::tempdir().unwrap(), EXPORT);
+    assert_eq!(t.w().asked, [Ask::OpenFiles { title: en("imp_title") }]);
+    // the_widget_goes_on_while_a_question_is_open, and only one is
+    let full = t.w().full;
+    choose_import(&mut t);
+    t.click_on(Hit::Collapse);
+    t.pass(1.0);
+    assert!(t.w().full > full && t.w().asked.len() == 1);
+    t.click_on(Hit::Collapse);
+    // an open history window gets the new numbers
+    t.open_menu();
+    t.choose(&en("hs_menu"));
+    answer(&mut t, Answer::Files(vec![file]));
+    t.wait("the import", |t| t.w().asked.len() == 2);
+    assert!(told(&t, Sign::Info, "Imported 2 plays (3 hours, 2024-06-01 – 2025-06-01)."), "{:?}", t.w().asked);
+    assert_eq!([t.cfg("list_tab"), t.cfg("stats_period"), t.cfg("queue_collapsed")], [json!("stats"), json!("all"), json!(false)]);
+    answer(&mut t, Answer::Yes);
+    t.write(Kind::History, "old");
+    t.pass(0.5);
+    assert!(t.says(Kind::History, "1 results"));
+    t.click_on(Hit::Bar(0)); // the total starts with the import
+    assert_eq!(t.cfg("stats_period"), "y2024");
+}
+
+#[test]
+fn a_file_without_music_says_so() {
+    let (mut t, file) = importing(tempfile::tempdir().unwrap(), "[]");
+    answer(&mut t, Answer::Files(vec![file]));
+    t.wait("the import", |t| t.w().asked.len() == 2);
+    assert!(told(&t, Sign::Warning, &format!("{}\n\n{}", en("imp_none"), en("imp_hint"))));
+    assert_ne!(t.cfg("list_tab"), "stats");
+}
+
+#[test]
+fn a_failed_import_changes_nothing() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (earlier, zip) = (dir.path().join("stats_import.json"), dir.path().join("x.zip"));
+    let good = dir.path().join("good.json");
+    std::fs::write(&good, EXPORT).unwrap();
+    coverglow::import::import_spotify_history(std::slice::from_ref(&good), &earlier).unwrap();
+    let before = std::fs::read(&earlier).unwrap();
+    std::fs::write(&zip, "no zip").unwrap();
+    let (mut t, broken) = importing(dir, "[{");
+    // held by another program
+    let _held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&good).unwrap();
+    for (i, file) in [zip, broken, good].into_iter().enumerate() {
+        if i > 0 {
+            choose_import(&mut t);
+        }
+        answer(&mut t, Answer::Files(vec![file]));
+        t.wait("the import", |t| t.w().asked.len() == 2 * i + 2);
+        assert!(told(&t, Sign::Error, "Import failed: "), "{:?}", t.w().asked);
+        answer(&mut t, Answer::Yes);
+        t.pass(0.5);
+    }
+    assert_eq!(std::fs::read(&earlier).unwrap(), before);
+    assert_ne!(t.cfg("list_tab"), "stats");
+}
+
+#[test]
+fn cancelling_does_nothing() {
+    let (mut t, _) = importing(tempfile::tempdir().unwrap(), EXPORT);
+    answer(&mut t, Answer::Files(vec![]));
+    t.pass(1.0);
+    assert_eq!(t.w().asked.len(), 1);
+    choose_import(&mut t); // and it can be tried again
+    assert_eq!(t.w().asked.len(), 2);
+}
+
+#[test]
+fn imported_data_can_be_deleted() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let (saved, export) = (dir.path().join("stats_import.json"), dir.path().join("e.json"));
+    std::fs::write(&export, EXPORT).unwrap();
+    coverglow::import::import_spotify_history(&[export], &saved).unwrap();
+    let mut t = start_in(dir, json!({"show_queue": true, "list_tab": "stats", "stats_period": "all"}), TrackState::default());
+    t.pass(1.0);
+    let delete = |t: &mut Test, said: Answer| {
+        t.open_menu();
+        t.choose(&en("mn_account"));
+        t.choose(&en("m_impdel"));
+        assert_eq!(t.w().asked.last(), Some(&Ask::YesNo { title: en("imp_title"), text: en("imp_del_q") }));
+        answer(t, said);
+        t.pass(0.5);
+    };
+    delete(&mut t, Answer::No);
+    assert!(saved.exists());
+    // it can't be deleted: a message, and the numbers stay
+    let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&saved).unwrap();
+    delete(&mut t, Answer::Yes);
+    assert!(matches!(t.w().asked.last(), Some(Ask::Tell { sign: Sign::Error, .. })));
+    answer(&mut t, Answer::Yes);
+    t.pass(0.5);
+    drop(held);
+    let full = t.w().full;
+    delete(&mut t, Answer::Yes);
+    assert!(!saved.exists() && t.w().full > full);
+    // the menu no longer offers it
+    t.open_menu();
+    t.choose(&en("mn_account"));
+    assert!(t.app.menu_row(&en("m_impdel")).is_none());
 }
 
 /// Search for this in the song search, with Enter.

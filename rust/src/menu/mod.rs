@@ -45,6 +45,8 @@ pub enum Action {
     Search,
     /// Search in the listening history.
     SearchHistory,
+    Import,
+    DeleteImport,
     /// Log in to Spotify, also once more.
     Connect,
     Disconnect,
@@ -502,10 +504,9 @@ fn account_page(s: &MenuState) -> Vec<Row> {
     } else {
         vec![s.action(icon::PERSON, "m_connect", Action::Connect)]
     };
-    // importing comes in stage 6
-    out.extend([Row::Line, only_if(false, s.action(icon::IMPORT, "m_import", Action::Back))]);
+    out.extend([Row::Line, s.action(icon::IMPORT, "m_import", Action::Import)]);
     if s.imported {
-        out.push(only_if(false, s.action(icon::CLOSE, "m_impdel", Action::Back)));
+        out.push(s.action(icon::CLOSE, "m_impdel", Action::DeleteImport));
     }
     out
 }

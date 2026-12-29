@@ -2,6 +2,7 @@
 
 mod account;
 pub mod dialog;
+mod import;
 mod list;
 mod menu;
 mod toast;
@@ -232,6 +233,7 @@ pub struct App<D> {
     menu: Option<menu::Menu>,
     dialogs: Vec<dialog::Open>,
     asked: Option<dialog::Asked>,
+    import: Option<import::Import>,
     /// Programs with sound when the menu's page about them was drawn.
     sounding: Vec<String>,
 
@@ -366,6 +368,7 @@ impl<D: Desktop> App<D> {
             menu: None,
             dialogs: Vec::new(),
             asked: None,
+            import: None,
             sounding: Vec::new(),
             last_tick: now,
             last_saved: 0.0,
@@ -401,7 +404,11 @@ impl<D: Desktop> App<D> {
 
     /// A text in the chosen language.
     fn t(&self, key: &str) -> String {
-        t_in(self.look().lang, key, &[])
+        self.t_with(key, &[])
+    }
+
+    fn t_with(&self, key: &str, values: &[(&str, &str)]) -> String {
+        t_in(self.look().lang, key, values)
     }
 
     /// What the last message said (tests).
@@ -521,7 +528,8 @@ impl<D: Desktop> App<D> {
         self.remember_song(now, pos, end);
         self.toast_song(now);
         self.follow_login(now);
-        self.follow_question();
+        self.follow_question(now);
+        self.follow_import(now);
         self.remember_last_year(now, playing);
         self.follow_volume(now, playing);
 

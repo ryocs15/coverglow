@@ -31,6 +31,10 @@ pub enum Open {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Asked {
     SaveRecap,
+    Import,
+    DeleteImport,
+    /// It was only told something.
+    Nothing,
 }
 
 impl Open {
@@ -217,7 +221,7 @@ impl<D: Desktop> App<D> {
     }
 
     /// Ask the user; unless there is a question already.
-    fn ask(&mut self, about: Asked, question: Ask) {
+    pub(super) fn ask(&mut self, about: Asked, question: Ask) {
         if self.asked.is_none() {
             self.asked = Some(about);
             self.d.ask(question);
@@ -225,7 +229,7 @@ impl<D: Desktop> App<D> {
     }
 
     /// Each tick: did the user answer?
-    pub(super) fn follow_question(&mut self) {
+    pub(super) fn follow_question(&mut self, now: f64) {
         if self.asked.is_none() {
             return;
         }
@@ -237,6 +241,8 @@ impl<D: Desktop> App<D> {
                 let status = write_png(path, &d.picture).map_or_else(|e| e.to_string(), |_| format!("✓ {name}"));
                 self.tell_recap(status);
             }
+            (Some(Asked::Import), Answer::Files(files)) => self.start_import(files),
+            (Some(Asked::DeleteImport), Answer::Yes) => self.delete_import(now),
             _ => {}
         }
     }
@@ -306,7 +312,7 @@ impl<D: Desktop> App<D> {
         }
     }
 
-    fn do_deed(&mut self, deed: Deed, now: f64) {
+    pub(super) fn do_deed(&mut self, deed: Deed, now: f64) {
         match deed {
             Deed::SaveAlarm { on, time } => {
                 self.cfg.set("alarm", serde_json::json!({ "on": on, "time": time }));

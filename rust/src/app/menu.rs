@@ -233,6 +233,14 @@ impl<D: Desktop> App<D> {
                 self.close_menu();
                 return self.open_alarm();
             }
+            Action::Import => {
+                self.close_menu();
+                return self.ask_for_import();
+            }
+            Action::DeleteImport => {
+                self.close_menu();
+                return self.ask_to_delete_import();
+            }
             Action::SearchHistory => {
                 self.close_menu();
                 return self.open_history(now);

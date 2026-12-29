@@ -36,6 +36,8 @@ pub(super) struct Lists {
     lyrics: Lyrics,
     history: History,
     pub imported: Days,
+    /// Grows with each import and deletion.
+    import_no: u32,
     /// First row shown of Recent and Playlists.
     first: usize,
     thumbs: Thumbs,
@@ -78,6 +80,8 @@ pub(super) struct ListKey {
     history: u64,
     lyrics: Option<(u64, Option<usize>, f64)>,
     stats: (Period, Top),
+    /// Which import they come from.
+    imported: u32,
     /// Times like "5 min ago" and the numbers move on.
     minute: Option<i64>,
 }
@@ -89,11 +93,18 @@ impl Lists {
             lyrics: Lyrics::new(http, paths.cache.clone()),
             history: History::load(&paths.history),
             imported: load_imported_history(&paths.stats_import),
+            import_no: 0,
             first: 0,
             thumbs: Thumbs::default(),
             stats: None,
             refresh_due: None,
         }
+    }
+
+    pub fn set_imported(&mut self, days: Days) {
+        self.imported = days;
+        self.import_no += 1;
+        self.stats = None;
     }
 }
 
@@ -182,6 +193,7 @@ impl<D: Desktop> App<D> {
             history: self.lists.history.version(),
             lyrics,
             stats: (self.period(), Top::from_config(&text(&self.cfg, "stats_list"))),
+            imported: self.lists.import_no,
             minute: matches!(tab, Tab::Recent | Tab::Stats).then(|| self.minute()),
         })
     }
