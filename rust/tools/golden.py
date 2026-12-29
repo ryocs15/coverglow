@@ -29,11 +29,11 @@ s.CACHE_DIR = os.path.join(TMP, "cache")
 written = []
 
 
-def put(rel, data, base=OUT):
+def put(rel, data, base=OUT, indent=1):
     path = os.path.join(base, rel)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
+        json.dump(data, f, ensure_ascii=False, indent=indent)
     written.append(os.path.relpath(path, ROOT))
 
 
@@ -46,7 +46,8 @@ random.seed(7)
 xs = [0.5, 1.5, 2.5, -0.5, 0.25, 0.35, 2.675, 1e-9, 123.45, 0.05]
 xs += [random.uniform(-1000, 1000) for _ in range(100)]
 xs += [random.randint(0, 20000) / 20 for _ in range(100)]   # many exact halves at 1 digit
-put("round.json", {"round": [[x, round(x)] for x in xs], "round1": [[x, round(x, 1)] for x in xs]})
+put("round.json", {"round": [[x, round(x)] for x in xs], "round1": [[x, round(x, 1)] for x in xs]},
+    indent=None)
 
 
 # palettes
@@ -86,7 +87,7 @@ reads = []
 for _ in range(20):
     fg, bg, to = rc(), rc(), rc()
     reads.append([list(fg), list(bg), list(to), list(s.readable(fg, bg, to))])
-put("palette.json", {"cases": cases, "oklch": okl, "mix": mixes, "readable": reads})
+put("palette.json", {"cases": cases, "oklch": okl, "mix": mixes, "readable": reads}, indent=None)
 
 # formatting
 fmt = {}

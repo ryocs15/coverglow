@@ -8,3 +8,4 @@ pub mod fmt;
 pub mod lang;
 pub mod timing;
 pub mod update;
+pub mod palette;
