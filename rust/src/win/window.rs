@@ -3,6 +3,7 @@
 
 use crate::draw::image::Rgba;
 use crate::log::log_error;
+use crate::win::hotkeys::{Shortcut, by_id};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
@@ -22,7 +23,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, WA_INACTIVE,
-    WM_ACTIVATE, WM_KEYDOWN, WS_EX_TOPMOST, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, HTCLIENT, IDC_ARROW,
+    HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowLongPtrW, WM_ACTIVATE, WM_HOTKEY, WM_KEYDOWN, WS_EX_TOPMOST, WS_EX_TRANSPARENT, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, HTCLIENT, IDC_ARROW,
     IDC_HAND, LoadCursorW, MA_NOACTIVATE, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
     PeekMessageW, QS_ALLINPUT, RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SetCursor, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
@@ -47,6 +48,7 @@ pub enum Event {
     /// Something else took the mouse while the button was down; there will be no Release.
     LostMouse,
     Key(Key),
+    Shortcut(Shortcut),
     /// Another window has the keyboard now.
     FocusLost,
     /// Monitors, resolution or taskbar changed.
@@ -66,6 +68,8 @@ pub enum Kind {
     Desktop,
     /// Above everything, takes the keyboard while it is open.
     Popup,
+    /// Above everything, never takes the keyboard.
+    Overlay,
 }
 
 #[derive(Default)]
@@ -158,6 +162,7 @@ unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         }
         WM_KEYDOWN if wp.0 as u16 == VK_ESCAPE.0 => send(Event::Key(Key::Escape)),
         WM_KEYDOWN if wp.0 as u16 == VK_BACK.0 => send(Event::Key(Key::Back)),
+        WM_HOTKEY => by_id(wp.0).into_iter().for_each(|s| send(Event::Shortcut(s))),
         WM_ACTIVATE if wp.0 as u16 as u32 == WA_INACTIVE => send(Event::FocusLost),
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => send(Event::DisplayChange),
         WM_CLOSE => send(Event::Close),
@@ -236,7 +241,11 @@ impl LayeredWindow {
             if RegisterClassExW(&wanted) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
                 return Err(Error::from_win32());
             }
-            let special = if kind == Kind::Popup { WS_EX_TOPMOST } else { WS_EX_NOACTIVATE };
+            let special = match kind {
+                Kind::Desktop => WS_EX_NOACTIVATE,
+                Kind::Popup => WS_EX_TOPMOST,
+                Kind::Overlay => WS_EX_TOPMOST | WS_EX_NOACTIVATE,
+            };
             let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | special;
             let (x, y, wide, high) = (-30000, -30000, w as i32, h as i32);
             let hwnd =
@@ -286,6 +295,26 @@ impl LayeredWindow {
     pub fn move_to(&self, x: i32, y: i32) {
         // SAFETY: our own window.
         let _ = unsafe { SetWindowPos(self.hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER) };
+    }
+
+    /// Move it and bring it in front of everything (again).
+    pub fn raise_to(&self, (x, y): (i32, i32)) {
+        let flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
+        // SAFETY: our own window.
+        let _ = unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, 0, 0, flags) };
+    }
+
+    /// Let the mouse reach what is behind the window.
+    pub fn click_through(&self, on: bool) {
+        // SAFETY: our own window; only this one style changes.
+        unsafe {
+            let old = GetWindowLongPtrW(self.hwnd, GWL_EXSTYLE);
+            let through = WS_EX_TRANSPARENT.0 as isize;
+            let new = if on { old | through } else { old & !through };
+            if new != old {
+                SetWindowLongPtrW(self.hwnd, GWL_EXSTYLE, new);
+            }
+        }
     }
 
     /// Give this window the keyboard.

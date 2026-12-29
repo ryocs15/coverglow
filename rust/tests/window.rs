@@ -1,11 +1,13 @@
 //! One test: windows belong to the thread that made them, and handle counts are the program's.
 
 use coverglow::draw::image::{Image, Rgba};
+use coverglow::win::hotkeys::{Shortcut, register, unregister};
 use coverglow::win::window::{Event, Key, Kind, LayeredWindow, next_event};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
+use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 fn picture(w: usize, h: usize, seed: usize) -> Rgba {
@@ -69,9 +71,10 @@ fn the_window_works() {
         Event::RightClick { screen: (-31, 98) },
         Event::Leave,
     ]);
+    let wheel = |delta: i32| (delta << 16) as u32 as usize;
     // the wheel's position is on the screen, and Ctrl comes with it
     send(WM_MOUSEWHEEL, 120 << 16 | 8, -30, 100);
-    send(WM_MOUSEWHEEL, (-120i32 as u32 & 0xFFFF_0000) as usize, -30, 100);
+    send(WM_MOUSEWHEEL, wheel(-120), -30, 100);
     send(WM_CLOSE, 0, 0, 0);
     assert_eq!(events(Duration::from_millis(100)), [
         Event::Wheel { x: 10, y: 10, up: true, ctrl: true },
@@ -80,7 +83,6 @@ fn the_window_works() {
     ]);
 
     // touchpads send a step in many small parts
-    let wheel = |delta: i32| (delta << 16) as u32 as usize;
     for delta in [15; 9].iter().chain(&[-60, 50, -120, -120]) {
         send(WM_MOUSEWHEEL, wheel(*delta), -30, 100);
     }
@@ -126,6 +128,30 @@ fn the_window_works() {
         (p, Event::FocusLost),
     ]);
     drop(popup);
+
+    // a shortcut nobody uses: Windows gives it, once, and takes it back
+    let (keys, f24) = (MOD_CONTROL | MOD_ALT | MOD_SHIFT, 0x87);
+    if register(w.hwnd(), 77, keys, f24) {
+        assert!(!register(w.hwnd(), 78, keys, f24));
+        unregister(w.hwnd(), 77);
+        assert!(register(w.hwnd(), 77, keys, f24));
+        unregister(w.hwnd(), 77);
+    }
+    send(WM_HOTKEY, 2, 0, 0);
+    send(WM_HOTKEY, 99, 0, 0);
+    assert_eq!(events(Duration::from_millis(50)), [Event::Shortcut(Shortcut::Next)]);
+
+    // an overlay can let the mouse through
+    let toast = LayeredWindow::new("CoverglowTest", Kind::Overlay, 30, 30).unwrap();
+    // SAFETY: our own window.
+    let through = || unsafe { GetWindowLongPtrW(toast.hwnd(), GWL_EXSTYLE) } as u32 & WS_EX_TRANSPARENT.0 != 0;
+    toast.raise_to((300, 300));
+    assert!(toast.position() == (300, 300) && !through());
+    for on in [true, false] {
+        toast.click_through(on);
+        assert_eq!(through(), on);
+    }
+    drop(toast);
 
     // waiting ends on time
     let start = Instant::now();

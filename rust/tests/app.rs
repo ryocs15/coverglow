@@ -6,8 +6,10 @@ use coverglow::draw::image::{Rgb, Rgba};
 use coverglow::media::Command;
 use coverglow::paths::AppPaths;
 use coverglow::player::TrackState;
+use coverglow::sound::Clock;
 use coverglow::store::read_json;
 use coverglow::win::desktop::{Monitor, Rect};
+use coverglow::win::hotkeys::Shortcut;
 use coverglow::win::window::{Event, Key};
 use serde_json::{Value, json};
 use std::cell::{Ref, RefCell, RefMut};
@@ -32,7 +34,19 @@ struct World {
     peak: f64,
     light: bool,
     covered: bool,
-    mouse_away: bool,
+    /// The window of the app under the mouse; None: none.
+    under_mouse: Option<Pane>,
+    toast: Option<ToastWindow>,
+    /// A game or film in front, and whether it shows the mouse.
+    fullscreen: Option<Rect>,
+    mouse_hidden: bool,
+    desktop_in_front: bool,
+    shortcuts: bool,
+    talk: f64,
+    copied: Vec<String>,
+    copying_fails: bool,
+    saved: Vec<String>,
+    saving_fails: bool,
     broken: bool,
     /// The menu's window: how it was shown.
     menu: Option<MenuWindow>,
@@ -52,6 +66,14 @@ struct MenuWindow {
     alphas: Vec<u8>,
 }
 
+#[derive(Default)]
+struct ToastWindow {
+    drawn: u32,
+    alpha: u8,
+    at: (i32, i32),
+    through: bool,
+}
+
 #[derive(Clone, Default)]
 struct Fake(Rc<RefCell<World>>);
 
@@ -61,6 +83,10 @@ impl Desktop for Fake {
         if pane == Pane::Menu {
             let m = w.menu.as_mut().expect("the menu is open");
             (m.drawn, m.at, m.height) = (m.drawn + 1, move_to.unwrap(), img.h);
+            return;
+        }
+        if pane == Pane::Toast {
+            w.toast.get_or_insert_default().drawn += 1;
             return;
         }
         (w.full, w.rows) = (w.full + 1, rows);
@@ -98,6 +124,7 @@ impl Desktop for Fake {
         match pane {
             Pane::Widget => w.alpha = alpha,
             Pane::Menu => w.menu.as_mut().expect("the menu is open").alphas.push(alpha),
+            Pane::Toast => w.toast.as_mut().expect("drawn first").alpha = alpha,
         }
     }
     fn position(&self) -> (i32, i32) {
@@ -118,8 +145,48 @@ impl Desktop for Fake {
     fn monitors(&self) -> Vec<Monitor> {
         self.0.borrow().monitors.clone()
     }
-    fn mouse_on_app(&self) -> bool {
-        !self.0.borrow().mouse_away
+    fn pane_at_cursor(&self) -> Option<Pane> {
+        self.0.borrow().under_mouse
+    }
+    fn place_toast(&mut self, at: (i32, i32)) {
+        self.0.borrow_mut().toast.as_mut().expect("drawn first").at = at;
+    }
+    fn click_through(&mut self, on: bool) {
+        self.0.borrow_mut().toast.as_mut().expect("drawn first").through = on;
+    }
+    fn visible_cursor(&self) -> Option<(i32, i32)> {
+        let w = self.0.borrow();
+        (!w.mouse_hidden).then_some(w.cursor)
+    }
+    fn fullscreen(&self) -> Option<Rect> {
+        self.0.borrow().fullscreen
+    }
+    fn front_area(&self) -> Rect {
+        self.0.borrow().monitors[0].work
+    }
+    fn desktop_in_front(&self) -> bool {
+        self.0.borrow().desktop_in_front
+    }
+    fn clock(&self) -> Clock {
+        Clock { time: "08:00".into(), day: 5 }
+    }
+    fn sounding(&mut self, _: f64) -> Vec<String> {
+        vec!["game.exe".into(), "spotify.exe".into(), "coverglow.exe".into()]
+    }
+    fn set_shortcuts(&mut self, on: bool) {
+        self.0.borrow_mut().shortcuts = on;
+    }
+    fn copy_text(&mut self, text: &str) -> bool {
+        self.0.borrow_mut().copied.push(text.into());
+        !self.0.borrow().copying_fails
+    }
+    fn copy_picture(&mut self, img: &Rgb) -> bool {
+        self.0.borrow_mut().copied.push(format!("{}x{}", img.w, img.h));
+        !self.0.borrow().copying_fails
+    }
+    fn save_card(&mut self, name: &str, _: &Rgb) -> bool {
+        self.0.borrow_mut().saved.push(name.into());
+        !self.0.borrow().saving_fails
     }
     fn covered(&self, _: Rect) -> bool {
         self.0.borrow().covered
@@ -144,8 +211,9 @@ impl Desktop for Fake {
         self.0.borrow_mut().volume = Some(v.clamp(0.0, 1.0));
         v.clamp(0.0, 1.0)
     }
-    fn peak(&mut self, _: f64, _: &[&str]) -> f64 {
-        self.0.borrow().peak
+    fn peak(&mut self, _: f64, names: &[&str]) -> f64 {
+        let w = self.0.borrow();
+        if names.contains(&"spotify.exe") { w.peak } else { w.talk }
     }
     fn open_spotify(&mut self, uri: Option<&str>, _: Option<&str>) {
         self.0.borrow_mut().opened.push(uri.map(String::from));
@@ -199,7 +267,7 @@ fn start_in(dir: TempDir, settings: Value, st: TrackState) -> Test {
     let fake = Fake::default();
     let full = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
     *fake.0.borrow_mut() =
-        World { st, alpha: 255, volume: Some(0.5), monitors: vec![Monitor { full, work: full }], ..World::default() };
+        World { st, under_mouse: Some(Pane::Widget), alpha: 255, volume: Some(0.5), monitors: vec![Monitor { full, work: full }], ..World::default() };
     let app = App::new(paths, cfg, fake.clone(), 1.0, 100.0);
     Test { app, fake, now: 100.0, dir }
 }
@@ -557,7 +625,7 @@ fn the_window_fades_when_the_mouse_leaves() {
     t.event(Event::Move { x: 5, y: 5, screen: (0, 0) });
     t.pass(1.0);
     assert_eq!(t.w().alpha, 255);
-    t.set().mouse_away = true; // the Leave got lost
+    t.set().under_mouse = None; // the Leave got lost
     t.pass(2.0);
     assert_eq!(t.w().alpha, 153);
 }
@@ -854,4 +922,252 @@ fn an_unplugged_monitor_brings_the_widget_back() {
     t.event(Event::DisplayChange);
     assert_eq!(t.w().at, (800 - 380, 100));
     assert_eq!(t.cfg("x"), json!(1000)); // the saved place counts again when the monitor is back
+}
+
+// ---- toasts
+
+impl Test {
+    /// Another song starts; the mouse is somewhere else.
+    fn next_song(&mut self, title: &str) {
+        let mut w = self.set();
+        w.st = song(title, true);
+        w.under_mouse = None;
+    }
+
+    /// (visible, drawn so often)
+    fn toast(&self) -> (bool, u32) {
+        self.w().toast.as_ref().map_or((false, 0), |t| (t.alpha > 0, t.drawn))
+    }
+
+    fn toast_event(&mut self, x: i32) {
+        self.app.event(Pane::Toast, Event::Press { x, y: 40, screen: (0, 0) }, self.now);
+    }
+}
+
+#[test]
+fn a_toast_comes_for_a_new_song_only() {
+    let mut t = start(json!({}), song("First", true));
+    t.set().under_mouse = None;
+    t.pass(1.0);
+    assert_eq!(t.toast(), (false, 0)); // not for the song at the start
+    t.next_song("Second");
+    t.pass(1.0);
+    assert_eq!(t.toast(), (true, 1));
+    assert_eq!(t.w().toast.as_ref().unwrap().at, (1920 - 340 - 16, 1080 - 88 - 16));
+    t.set().st.art_changed = true; // only its cover came
+    t.pass(0.5);
+    assert_eq!(t.toast(), (true, 2)); // drawn again, not shown anew
+    t.pass(4.0);
+    assert_eq!((t.toast(), t.w().toast.as_ref().unwrap().at), ((false, 2), (-30000, -30000)));
+
+    // the mouse is on the widget: it is seen there. But a game hides the widget
+    t.next_song("Third");
+    t.set().under_mouse = Some(Pane::Widget);
+    t.pass(1.0);
+    assert_eq!(t.toast(), (false, 2));
+    let game = Rect { left: 1920, top: 0, right: 3840, bottom: 1080 };
+    t.next_song("Fourth");
+    (t.set().under_mouse, t.set().fullscreen) = (Some(Pane::Widget), Some(game));
+    t.pass(1.0);
+    assert_eq!(t.toast(), (true, 3));
+    assert_eq!(t.w().toast.as_ref().unwrap().at, (3840 - 340 - 16, 16 + 8)); // top right in games
+    t.pass(5.0);
+
+    t.app.config().set("notify", json!(false));
+    t.next_song("Fifth");
+    t.pass(1.0);
+    assert_eq!(t.toast(), (false, 3));
+}
+
+#[test]
+fn hovering_keeps_the_toast() {
+    let mut t = start(json!({"toast_secs": 2}), song("First", true));
+    t.pass(1.0);
+    t.next_song("Second");
+    t.pass(1.0);
+    t.set().under_mouse = Some(Pane::Toast);
+    t.pass(10.0);
+    assert!(t.toast().0);
+    t.set().under_mouse = None;
+    t.pass(0.8);
+    assert!(t.toast().0); // and a moment after
+    t.pass(1.5);
+    assert!(!t.toast().0);
+}
+
+#[test]
+fn the_toasts_buttons_work() {
+    let mut t = start(json!({}), song("First", true));
+    t.pass(1.0);
+    t.next_song("Second");
+    t.pass(1.0);
+    t.toast_event(310); // skip
+    assert_eq!(t.w().commands, [Command::Next]);
+    t.pass(1.5);
+    assert!(!t.toast().0); // it stays only briefly
+    for (opens, times) in [(true, 1), (false, 1)] {
+        t.app.config().set("toast_open", json!(opens));
+        t.next_song(if opens { "Third" } else { "Fourth" });
+        t.pass(1.0);
+        t.toast_event(100);
+        t.pass(0.6);
+        assert_eq!((t.w().opened.len(), t.toast().0), (times, false));
+    }
+}
+
+#[test]
+fn toast_over_a_game_only_takes_clicks_on_next() {
+    let mut t = start(json!({}), song("First", true));
+    t.pass(1.0);
+    t.next_song("Second");
+    t.set().fullscreen = Some(Rect { left: 0, top: 0, right: 456, bottom: 800 }); // the toast is at 100, 24
+    t.pass(1.0);
+    assert_eq!(t.w().toast.as_ref().unwrap().at, (100, 24));
+    for (at, hidden, through) in
+        [((420, 60), false, false), ((200, 60), false, true), ((420, 300), false, true), ((420, 60), true, true)]
+    {
+        (t.set().cursor, t.set().mouse_hidden) = (at, hidden);
+        t.pass(0.25);
+        assert_eq!(t.w().toast.as_ref().unwrap().through, through, "{at:?}");
+    }
+}
+
+#[test]
+fn the_menu_shows_a_sample_toast() {
+    let mut t = start(json!({}), song("S", false));
+    t.pass(1.0);
+    t.open_menu();
+    t.choose("Notifications");
+    t.choose("Preview notification");
+    assert!(t.toast().0 && t.menu_open());
+}
+
+// ---- sleep timer, alarm, lower while talking
+
+#[test]
+fn the_sleep_timer_shows_and_pauses() {
+    let mut t = start(json!({"wave": false}), song("S", true));
+    t.pass(1.0);
+    t.open_menu();
+    t.choose("Sleep timer");
+    let full = t.w().full;
+    t.choose("15 minutes");
+    assert!(t.w().full > full); // the widget shows it
+    t.menu_event(Event::Key(Key::Back));
+    t.pass(0.3);
+    t.menu_event(Event::Key(Key::Back));
+    t.pass(14.0 * 60.0);
+    assert!(t.w().volume == Some(0.5) && t.w().commands.is_empty());
+    t.pass(50.0);
+    assert!(t.w().volume.unwrap() < 0.4);
+    t.pass(15.0);
+    assert_eq!((t.w().volume, &t.w().commands[..]), (Some(0.5), &[Command::Pause][..]));
+}
+
+#[test]
+fn the_alarm_says_so_and_plays() {
+    let mut t = start(json!({"alarm": {"on": false, "time": "08:00"}}), song("S", false));
+    t.pass(1.0);
+    t.open_menu();
+    t.choose("Alarm");
+    t.choose("Alarm on");
+    assert_eq!(t.cfg("alarm"), json!({"on": true, "time": "08:00"}));
+    t.pass(1.0);
+    assert!(t.toast().0 && t.w().commands == [Command::Play] && t.w().volume.unwrap() < 0.05);
+    t.pass(60.0);
+    assert_eq!((t.w().volume, t.cfg("vol_restore")), (Some(0.5), Value::Null));
+}
+
+#[test]
+fn spotify_is_lowered_while_someone_talks() {
+    let mut t = start(json!({"duck": false}), song("S", true));
+    t.pass(1.0);
+    t.open_menu();
+    t.choose("Lower while talking");
+    t.choose("Lower Spotify during calls");
+    t.choose("Game"); // a program that has sound now
+    assert_eq!(t.cfg("duck_apps"), json!(["discord.exe", "game.exe"]));
+    t.choose("Discord");
+    assert_eq!(t.cfg("duck_apps"), json!(["game.exe"]));
+    assert!(t.app.menu_row("Coverglow").is_none() && t.app.menu_row("Spotify").is_none());
+    t.set().talk = 0.4;
+    t.pass(0.5);
+    assert_eq!((t.w().volume, t.cfg("vol_restore")), (Some(0.15), json!(0.5)));
+    // the program ends while it is lowered
+    t.app.quit(t.now);
+    assert_eq!((t.w().volume, t.cfg("vol_restore")), (Some(0.5), Value::Null));
+}
+
+// ---- shortcuts
+
+#[test]
+fn shortcuts_do_what_the_buttons_do() {
+    let mut t = start(json!({"hotkeys": false}), song("S", true));
+    t.pass(1.0);
+    assert!(!t.w().shortcuts);
+    t.open_menu();
+    t.choose("Keyboard shortcuts");
+    t.choose("Enable shortcuts");
+    assert!(t.w().shortcuts);
+    let press = |t: &mut Test, s| t.event(Event::Shortcut(s));
+    for s in [Shortcut::Play, Shortcut::Next, Shortcut::Prev, Shortcut::Louder] {
+        press(&mut t, s);
+    }
+    assert_eq!(t.w().commands, [Command::Toggle, Command::Next, Command::Prev]);
+    assert_eq!(t.w().volume, Some(0.55));
+    press(&mut t, Shortcut::Softer);
+    assert_eq!(t.w().volume, Some(0.5));
+}
+
+#[test]
+fn a_shortcut_shows_what_it_did() {
+    let shown = |settings: Value, desktop: bool, game: bool, inside: bool, s| {
+        let mut t = start(settings, song("S", true));
+        t.pass(1.0);
+        t.set().desktop_in_front = desktop;
+        t.set().fullscreen = game.then(|| Rect { left: 0, top: 0, right: 1920, bottom: 1080 });
+        if inside {
+            t.event(Event::Move { x: 372, y: 100, screen: (0, 0) });
+        }
+        t.event(Event::Shortcut(s));
+        t.pass(0.5);
+        t.toast().0
+    };
+    let on = || json!({"osd": true});
+    assert!(shown(on(), false, false, false, Shortcut::Louder)); // another window covers the widget
+    assert!(shown(on(), false, true, false, Shortcut::Play));
+    assert!(!shown(on(), true, false, false, Shortcut::Louder)); // the widget is in view
+    assert!(!shown(on(), false, false, true, Shortcut::Louder));
+    assert!(!shown(json!({"osd": true, "mode": "top"}), false, false, false, Shortcut::Louder));
+    assert!(!shown(json!({"osd": false}), false, false, false, Shortcut::Louder));
+    assert!(!shown(on(), false, false, false, Shortcut::Next)); // the new song's toast says it
+    assert!(shown(json!({"osd": true, "notify": false}), false, false, false, Shortcut::Next));
+}
+
+// ---- sharing
+
+#[test]
+fn the_link_is_copied() {
+    let mut t = start(json!({}), song("50% & more", false));
+    t.pass(1.0);
+    t.open_menu();
+    t.choose("Share");
+    t.choose("Copy link");
+    assert_eq!(t.w().copied, ["https://open.spotify.com/search/50%25%20%26%20more%20Nova%20Harbor"]);
+    assert!(t.toast().0 && !t.menu_open());
+}
+
+#[test]
+fn share_card_says_copied_only_if_it_was() {
+    let expected = [(false, false, "sh_card_ok"), (true, false, "sh_card_file"), (false, true, "wr_copied"), (true, true, "sh_card_fail")];
+    for (copying_fails, saving_fails, text) in expected {
+        let mut t = start(json!({}), song("AC/DC: Live?", false));
+        t.pass(1.0);
+        (t.set().copying_fails, t.set().saving_fails) = (copying_fails, saving_fails);
+        t.open_menu();
+        t.choose("Share");
+        t.choose("Copy share card");
+        assert_eq!((&t.w().copied[..], &t.w().saved[..]), (&["1080x1350".to_string()][..], &["ACDC Live".to_string()][..]));
+        assert_eq!(t.app.last_message(), coverglow::lang::t_in(coverglow::lang::Lang::En, text, &[]));
+    }
 }

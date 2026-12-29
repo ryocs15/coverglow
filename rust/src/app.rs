@@ -1,14 +1,14 @@
 //! The widget's life: what happens each tick and on each mouse event, and when to draw.
 
 mod menu;
+mod toast;
 
 use crate::config::Config;
 use crate::draw::image::{Rgb, Rgba};
 use crate::draw::painter::{Painter, Style, Ui};
 use crate::draw::text::FontDirs;
 use crate::draw::transition::Transition;
-use crate::lang::{Lang, default_lang, set_lang};
-use crate::log::log;
+use crate::lang::{Lang, default_lang, set_lang, t_in};
 use crate::media::Command;
 use crate::motion::{ColorFade, Level, Wave, next_alpha, play_radius, target_alpha};
 use crate::num::{py_round, py_round_to};
@@ -16,10 +16,12 @@ use crate::palette::accent;
 use crate::paths::AppPaths;
 use crate::picture::decode;
 use crate::player::{LastTrack, Player, TrackState, load_last, save_last};
+use crate::sound::{Clock, Playback, Sound, Speaker};
 use crate::stats::{LiveStats, TrackRef};
+use crate::store::is_unread;
 use crate::timing::{FRAME_MS, next_due};
 use crate::widget::{
-    BAR_X0, BAR_X1, Background, CARD_R, Hit, HitBox, LAM, Look, MINI_H, Song, Strip, TOTAL_H, Track, View, W, Widget,
+    BAR_X0, BAR_X1, Background, CARD_R, Hit, HitBox, LAM, Look, MINI_H, Message, Song, Strip, TOTAL_H, Track, View, W, Widget,
 };
 use crate::win::desktop::{Monitor, Rect, keep_visible, monitor_at};
 use crate::win::spotify::search_links;
@@ -36,6 +38,7 @@ const SCALE_STEP: f64 = 0.05;
 pub enum Pane {
     Widget,
     Menu,
+    Toast,
 }
 
 /// Everything the app asks of Windows and Spotify; made up in tests.
@@ -60,18 +63,40 @@ pub trait Desktop {
     fn keep_bottom(&mut self);
     /// The primary monitor comes first.
     fn monitors(&self) -> Vec<Monitor>;
-    fn mouse_on_app(&self) -> bool;
+    /// The app's window under the mouse.
+    fn pane_at_cursor(&self) -> Option<Pane>;
+    /// Move the toast, in front of everything.
+    fn place_toast(&mut self, at: (i32, i32));
+    /// Let the mouse reach what is behind the toast.
+    fn click_through(&mut self, on: bool);
+    /// The mouse pointer, None while it is hidden.
+    fn visible_cursor(&self) -> Option<(i32, i32)>;
+    /// The monitor that a game or film covers.
+    fn fullscreen(&self) -> Option<Rect>;
+    /// Work area of the monitor the user is on.
+    fn front_area(&self) -> Rect;
+    fn desktop_in_front(&self) -> bool;
     /// Is this part of the screen behind the window in front?
     fn covered(&self, area: Rect) -> bool;
     // the rest
     /// Seconds since 1970.
     fn utc(&self) -> f64;
+    /// Local time.
+    fn clock(&self) -> Clock;
     fn song(&mut self) -> TrackState;
     fn send(&mut self, c: Command);
     /// Spotify's volume, 0..1.
     fn volume(&mut self, now: f64) -> Option<f64>;
     fn set_volume(&mut self, now: f64, v: f64) -> f64;
     fn peak(&mut self, now: f64, names: &[&str]) -> f64;
+    /// Names of all programs with sound.
+    fn sounding(&mut self, now: f64) -> Vec<String>;
+    /// Global shortcuts on or off.
+    fn set_shortcuts(&mut self, on: bool);
+    fn copy_text(&mut self, text: &str) -> bool;
+    fn copy_picture(&mut self, img: &Rgb) -> bool;
+    /// Save a share card among the user's pictures.
+    fn save_card(&mut self, name: &str, img: &Rgb) -> bool;
     fn open_spotify(&mut self, uri: Option<&str>, web_url: Option<&str>);
     fn prefers_light(&self) -> bool;
     fn wallpaper_changed(&mut self) -> bool;
@@ -113,6 +138,7 @@ struct Drawn {
     hover: Option<Hit>,
     pressed: Option<Hit>,
     volume: Option<u8>,
+    sleep_min: Option<u32>,
     /// In tenths, as many as Python tells apart.
     play_r: i32,
     /// Counts new covers, colours and wallpapers.
@@ -147,8 +173,10 @@ pub struct App<D> {
     inside: bool,
     /// Volume in percent over the cover, until then.
     volume_shown: Option<(u8, f64)>,
-    /// Volume to put back if the app was killed while it had Spotify turned down.
-    volume_left: Option<f64>,
+    sound: Sound,
+    toast: toast::Toast,
+    /// Tell then that the settings couldn't be read.
+    warn_due: Option<f64>,
 
     drawn: Option<Drawn>,
     drawn_strip: Option<[i64; 6]>,
@@ -166,6 +194,8 @@ pub struct App<D> {
     /// Mini mode's scrolling title, since when it scrolls, and how far it was drawn.
     scrolling: Option<(String, f64, i32)>,
     menu: Option<menu::Menu>,
+    /// Programs with sound when the menu's page about them was drawn.
+    sounding: Vec<String>,
 
     last_tick: f64,
     last_saved: f64,
@@ -184,6 +214,35 @@ pub fn grow(top: i32, old_h: i32, new_h: i32, work: Rect) -> (i32, bool) {
     let from_bottom = 2 * top + old_h > work.top + work.bottom;
     let to = if from_bottom { top + old_h - new_h } else { top };
     (to.min(work.bottom - new_h).max(work.top), from_bottom)
+}
+
+/// The desktop as the sound module needs it, at this moment.
+struct Ears<'a, D>(&'a mut D, f64);
+
+impl<D: Desktop> Speaker for Ears<'_, D> {
+    fn volume(&mut self) -> Option<f64> {
+        self.0.volume(self.1)
+    }
+
+    fn set_volume(&mut self, v: f64) {
+        self.0.set_volume(self.1, v);
+    }
+
+    fn peak(&mut self, names: &[&str]) -> f64 {
+        self.0.peak(self.1, names)
+    }
+
+    fn play(&mut self) {
+        self.0.send(Command::Play);
+    }
+
+    fn pause(&mut self) {
+        self.0.send(Command::Pause);
+    }
+
+    fn open_spotify(&mut self) {
+        self.0.open_spotify(None, None);
+    }
 }
 
 fn number(cfg: &Config, key: &str, default: f64) -> f64 {
@@ -230,7 +289,9 @@ impl<D: Desktop> App<D> {
         widget.set_cover(cover.and_then(|c| decode(&c)));
         let mut app = App {
             stats: LiveStats::load(&paths.stats),
-            volume_left: cfg.get("vol_restore").and_then(|v| v.as_f64()),
+            sound: Sound::new(&cfg),
+            toast: toast::Toast::default(),
+            warn_due: is_unread(&paths.config).then_some(now + 2.0),
             paths,
             cfg,
             d,
@@ -261,6 +322,7 @@ impl<D: Desktop> App<D> {
             move_to: None,
             scrolling: None,
             menu: None,
+            sounding: Vec::new(),
             last_tick: now,
             last_saved: 0.0,
             last_look_around: f64::NEG_INFINITY,
@@ -275,6 +337,9 @@ impl<D: Desktop> App<D> {
         app.render(now);
         app.place(true);
         app.d.pin(text(&app.cfg, "mode") == "top");
+        if is_on(&app.cfg, "hotkeys") {
+            app.d.set_shortcuts(true);
+        }
         app
     }
 
@@ -288,6 +353,16 @@ impl<D: Desktop> App<D> {
 
     pub fn quitting(&self) -> bool {
         self.quitting
+    }
+
+    /// A text in the chosen language.
+    fn t(&self, key: &str) -> String {
+        t_in(self.look().lang, key, &[])
+    }
+
+    /// What the last message said (tests).
+    pub fn last_message(&self) -> &str {
+        &self.toast.last_message
     }
 
     fn look(&self) -> Look {
@@ -325,7 +400,7 @@ impl<D: Desktop> App<D> {
     /// When wake() wants to be called next.
     pub fn due(&self) -> f64 {
         let menu = self.menu.as_ref().map(menu::Menu::due);
-        let others = [self.leave_due, self.alpha_due, menu].into_iter().flatten();
+        let others = [self.leave_due, self.alpha_due, menu, self.toast.due, self.warn_due].into_iter().flatten();
         others.fold(self.tick_due.min(self.bottom_due), f64::min)
     }
 
@@ -347,6 +422,11 @@ impl<D: Desktop> App<D> {
                 }
             }
             app.wake_menu(now);
+            app.wake_toast(now);
+            if app.warn_due.take_if(|t| *t <= now).is_some() {
+                let (text, sub) = (app.t("cfg_unread"), Some(app.t("cfg_unread2")));
+                app.say(Message { icon: '\u{E711}', text, sub, value: None }, 8.0, None, now);
+            }
             if app.tick_due <= now {
                 let due = app.tick_due;
                 app.tick_due = next_due(due, now, 200.0); // stands if this tick fails
@@ -384,11 +464,12 @@ impl<D: Desktop> App<D> {
         let heard = (playing && st.ok).then_some(TrackRef { title: &st.title, artist: &st.artist });
         self.stats.tick(now, heard, Some(pos));
         self.remember_song(now, pos, end);
+        self.toast_song(now);
         self.follow_volume(now, playing);
 
         // if Leave got lost (e.g. another window came between), the window under the mouse tells
         let dragging = self.drag_seek.is_some() || self.drag_window.is_some();
-        if self.inside && self.leave_due.is_none() && !dragging && !self.d.mouse_on_app() {
+        if self.inside && self.leave_due.is_none() && !dragging && self.d.pane_at_cursor().is_none() {
             self.set_inside(false, now);
         }
         if now - self.last_look_around > 5.0 {
@@ -418,7 +499,7 @@ impl<D: Desktop> App<D> {
         }
         if moving || self.drag_seek.is_some() {
             self.frame_ms()
-        } else if playing || self.inside {
+        } else if playing || self.inside || self.sound.busy() {
             200.0 // keeps the time current
         } else {
             450.0
@@ -448,16 +529,14 @@ impl<D: Desktop> App<D> {
         self.last_saved = now;
     }
 
-    /// Put back a volume left low by a killed run, and listen how loud the music is.
+    /// Lowering, sleep timer and alarm; and listen how loud the music is.
     fn follow_volume(&mut self, now: f64, playing: bool) {
-        if let Some(v) = self.volume_left.filter(|_| self.player.st.ok)
-            && self.d.volume(now).is_some()
-        {
-            log("restoring Spotify volume left low by the last run");
-            self.d.set_volume(now, v);
-            self.volume_left = None;
-            self.cfg.remove("vol_restore");
-            self.cfg.save();
+        let st = &self.player.st;
+        let p = Playback { ok: st.ok, playing: st.playing, shown_playing: playing };
+        let clock = self.d.clock();
+        if self.sound.tick(now, &clock, p, &self.cfg, &mut Ears(&mut self.d, now)) {
+            let (fullscreen, text) = (self.d.fullscreen(), self.t("al_fired"));
+            self.say(Message { icon: '\u{EA8F}', text, ..Message::default() }, 1.4, fullscreen, now);
         }
         let on = |key| is_on(&self.cfg, key);
         let react = playing && on("react") && on("wave") && !on("mini");
@@ -677,6 +756,7 @@ impl<D: Desktop> App<D> {
         let shuffle = last.map_or(st.shuffle, |l| l.shuffle.unwrap_or(false));
         let repeat = last.map_or(st.repeat, |l| l.repeat.unwrap_or(0));
         let volume = self.volume_shown.map(|(v, _)| v);
+        let sleep_min = self.sound.sleep_minutes(now);
         let drawn = Drawn {
             look,
             mini: is_on(&self.cfg, "mini"),
@@ -687,6 +767,7 @@ impl<D: Desktop> App<D> {
             hover: self.hover,
             pressed: self.pressed,
             volume,
+            sleep_min,
             play_r: py_round(self.play_r * 10.0) as i32,
             version: self.version,
             glass_at,
@@ -709,7 +790,7 @@ impl<D: Desktop> App<D> {
                 hover: self.hover,
                 pressed: self.pressed,
                 volume,
-                sleep_min: None,
+                sleep_min,
                 play_r: self.play_r,
             };
             (self.base, self.hits) = self.widget.base(&view, size);
@@ -769,6 +850,7 @@ impl<D: Desktop> App<D> {
         self.guarded(|app| match pane {
             Pane::Widget => app.handle(e, now),
             Pane::Menu => app.menu_event(e, now),
+            Pane::Toast => app.toast_event(e, now),
         });
     }
 
@@ -810,6 +892,7 @@ impl<D: Desktop> App<D> {
             Event::RightClick { screen } => self.open_menu(screen, now),
             Event::Wheel { x, y, up, ctrl } => self.wheel(x, y, up, ctrl, now),
             Event::DisplayChange if self.drag_window.is_none() => self.place(false),
+            Event::Shortcut(s) => self.shortcut(s, now),
             Event::DisplayChange | Event::Key(_) | Event::FocusLost => {}
             Event::Close => self.quitting = true,
         }
@@ -876,6 +959,15 @@ impl<D: Desktop> App<D> {
         }
     }
 
+    /// The user makes Spotify louder or softer.
+    fn change_volume(&mut self, by: f64, now: f64) {
+        if let Some(v) = self.d.volume(now) {
+            let v = self.d.set_volume(now, py_round((v + by) * 100.0) / 100.0);
+            self.volume_shown = Some((py_round(v * 100.0) as u8, now + 1.5));
+            self.sound.user_changed_volume(&self.cfg);
+        }
+    }
+
     fn wheel(&mut self, x: i32, y: i32, up: bool, ctrl: bool, now: f64) {
         let step = if up { 1.0 } else { -1.0 };
         if ctrl {
@@ -883,11 +975,8 @@ impl<D: Desktop> App<D> {
         }
         match self.hit(x, y) {
             Some(Hit::Art) => {
-                if let Some(v) = self.d.volume(now) {
-                    let v = self.d.set_volume(now, py_round((v + step * 0.05) * 100.0) / 100.0);
-                    self.volume_shown = Some((py_round(v * 100.0) as u8, now + 1.5));
-                    self.render(now);
-                }
+                self.change_volume(step * 0.05, now);
+                self.render(now);
             }
             Some(Hit::Seek) if self.player.st.ok => {
                 let (pos, end) = self.player.position(now, self.d.utc());

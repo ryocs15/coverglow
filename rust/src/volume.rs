@@ -79,6 +79,12 @@ impl<M: Mixer> AppVolume<M> {
         v
     }
 
+    /// Names of all programs with sound.
+    pub fn programs(&mut self, now: f64) -> Vec<String> {
+        self.peak(now, &[]); // looks them up if the list is old
+        self.all.iter().flat_map(|k| &k.sessions).map(|s| s.process().to_string()).collect()
+    }
+
     /// How loud the loudest of these programs is right now, 0..1.
     pub fn peak(&mut self, now: f64, names: &[&str]) -> f64 {
         if self.all.as_ref().is_none_or(|k| now - k.since >= 8.0) {

@@ -4,11 +4,12 @@ use crate::draw::image::{Image, Rgb};
 use crate::win::com;
 use std::path::Path;
 use windows::Win32::Graphics::Imaging::{
-    CLSID_WICImagingFactory, GUID_WICPixelFormat32bppBGRA, IWICImagingFactory, WICBitmapDitherTypeNone,
-    WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
+    CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat24bppBGR, GUID_WICPixelFormat32bppBGRA,
+    IWICImagingFactory, WICBitmapDitherTypeNone, WICBitmapEncoderNoCache, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnDemand,
 };
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance};
-use windows::core::Result;
+use windows::Win32::Foundation::GENERIC_WRITE;
+use windows::core::{HSTRING, Result};
 
 /// The first picture in the file, without transparency; None if it can't be read.
 pub fn decode(bytes: &[u8]) -> Option<Rgb> {
@@ -18,6 +19,34 @@ pub fn decode(bytes: &[u8]) -> Option<Rgb> {
 
 pub fn decode_file(path: &Path) -> Option<Rgb> {
     decode(&std::fs::read(path).ok()?)
+}
+
+/// Save a picture as PNG.
+pub fn write_png(path: &Path, img: &Rgb) -> std::io::Result<()> {
+    com(COINIT_APARTMENTTHREADED);
+    try_write(path, img).map_err(|e| std::io::Error::other(format!("{e:?}")))
+}
+
+fn try_write(path: &Path, img: &Rgb) -> Result<()> {
+    let bgr: Vec<u8> = img.data.as_chunks::<3>().0.iter().flat_map(|[r, g, b]| [*b, *g, *r]).collect();
+    // SAFETY: every pointer is to a live local; bgr has h rows of w * 3 bytes.
+    unsafe {
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
+        let stream = factory.CreateStream()?;
+        stream.InitializeFromFilename(&HSTRING::from(path), GENERIC_WRITE.0)?;
+        let file = factory.CreateEncoder(&GUID_ContainerFormatPng, std::ptr::null())?;
+        file.Initialize(&stream, WICBitmapEncoderNoCache)?;
+        let mut frame = None;
+        file.CreateNewFrame(&mut frame, std::ptr::null_mut())?;
+        let frame = frame.ok_or_else(windows::core::Error::empty)?;
+        frame.Initialize(None)?;
+        frame.SetSize(img.w as u32, img.h as u32)?;
+        let mut format = GUID_WICPixelFormat24bppBGR;
+        frame.SetPixelFormat(&mut format)?;
+        frame.WritePixels(img.h as u32, img.w as u32 * 3, &bgr)?;
+        frame.Commit()?;
+        file.Commit()
+    }
 }
 
 fn try_decode(bytes: &[u8]) -> Result<Option<Rgb>> {

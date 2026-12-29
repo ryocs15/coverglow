@@ -131,6 +131,12 @@ impl Rgba {
         Image { w: alpha.w, h: alpha.h, data }
     }
 
+    /// Without the alpha channel.
+    pub fn to_rgb(&self) -> Rgb {
+        let data = self.data.as_chunks::<4>().0.iter().flat_map(|[r, g, b, _]| [*r, *g, *b]).collect();
+        Image { w: self.w, h: self.h, data }
+    }
+
     pub fn alpha(&self) -> Mask {
         let data = self.data.chunks(4).map(|p| p[3]).collect();
         Image { w: self.w, h: self.h, data }

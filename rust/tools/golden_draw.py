@@ -829,6 +829,141 @@ def menu(px):
     return out
 
 
+@part
+def toast(px):
+    """Track toasts and short messages."""
+    from types import SimpleNamespace
+    rnd, app, out = random.Random(15), WidgetApp(), []
+    a, cover = app.a, abstract_cover(rnd, 200, 4)
+    cover_at = px.add(cover)
+    behind = wallpaper(rnd, 500, 400)
+    icons = {"play": s.IC_PLAY, "volume": s.IC_VOL, "alarm": s.IC_ALARM}
+    messages = [("play", "Play · Golden Hour Drive", None, None), ("volume", "Volume", 0.45, None), ("volume", "Volume", 0.0, None),
+                ("volume", "Volume", 1.0, None), ("alarm", "Your settings could not be read", None, "Changes are not saved this time, sorry"),
+                ("alarm", "A message that is far too long for the little space there is", None, None)]
+    for ui in ("material", "shadcn", "neu"):
+        for light, bg, sc in ((False, "solid", 1), (True, "solid", 1.5), (True, "glass", 1), (False, "clear", 0.6)):
+            for with_cover in (True, False):
+                look = LOOK | {"ui": ui, "light": light, "bg": bg, "scale": sc}
+                app.set(look, VIEW | {"cover": with_cover}, STRIP, cover, behind)
+                a._render_base(True, [], None)
+                a.pal_to = a.pal
+                t = object.__new__(s.Toast)
+                t.app, t.WM, t.HM = a, round(t.TW * sc * s.SCALE_MAX), round(t.TH * sc * s.SCALE_MAX)
+                case = {"look": look, "cover": cover_at if with_cover else None, "size": [t.WM, t.HM], "seed": a.seed}
+                for name in ("plain", "long", "japanese", "unnamed", "title only") if with_cover else ("plain",):
+                    title, artist, _album = SONGS[name]
+                    out.append({**case, "song": [title, artist], "out": px.add(t._render({"title": title, "artist": artist}))})
+                shown = []
+                t._present = lambda img, w, h, fs, hold: shown.append((img, w, h))
+                for icon, text, value, sub in messages if with_cover else ():
+                    t.show_message(icons[icon], text, value=value, sub=sub)
+                    out.append({**case, "icon": icons[icon], "text": text, "value": value, "sub": sub, "out": px.add(shown.pop()[0])})
+    a.root.destroy()
+    return out
+
+
+@part
+def sound(px):
+    """Ducking, sleep timer and alarm: what they do to the volume over many made-up ticks."""
+    from types import MethodType, SimpleNamespace
+    out, clock, local = [], s.time.monotonic, s.time.localtime
+    for run in range(8):
+        rnd, now, jobs, frames = random.Random(20 + run), [500.0], [], []
+        vol = SimpleNamespace(v=rnd.choice((0.8, 0.55, 0.03)), talk=0.0, there=True)
+        vol.get = lambda: vol.v if vol.there else None
+        vol.peak = lambda names: vol.talk if "discord.exe" in names else 0.0
+
+        def put(v):
+            vol.v = max(0.0, min(1.0, v))
+            return vol.v
+        vol.set = put
+        sent = []
+        cfg = type("C", (dict,), {"save": lambda self: None})(
+            react=False, wave=False, duck=True, duck_apps=["discord.exe"], duck_level=rnd.choice((30, 10, 70)),
+            alarm={"on": run % 2 == 1, "time": "08:00"})
+        a = SimpleNamespace(cfg=cfg, volume=vol, st={}, level=0.0, mini=False, _lvl_lo=None, _vol_pending=None, _duck=None,
+                            _duck_fade=None, sleep_fade=None, sleep_end=None, sleep_choice=0, _alarm_fade=None, _alarm_day=None,
+                            hwnd=0, vol_val=None, vol_until=0, base_key=None,
+                            media=SimpleNamespace(command=lambda c, arg=None: sent.append(c)),
+                            root=SimpleNamespace(after=lambda ms, f: jobs.append((now[0] + ms / 1000, f))),
+                            toast=SimpleNamespace(hwnd=0, show_message=lambda *x, **k: sent.append("message")))
+        for name in ("_audio_tick", "_duck_restore", "_vol_mark", "_change_volume", "_set_sleep", "_restore_sleep_volume",
+                     "_sleep_tick", "_finish_sleep", "_sleep_minutes", "_alarm_tick"):
+            setattr(a, name, MethodType(getattr(s.App, name), a))
+        old = s.open_spotify, s.fullscreen_app
+        s.open_spotify, s.fullscreen_app = lambda *x: sent.append("open"), lambda own=(): None
+        s.time.monotonic = lambda: now[0]
+        start = local(1750000000)
+        minute = [7 * 60 + 58.0]
+        s.time.localtime = lambda *x: s.time.struct_time((2025, 6, 15, int(minute[0]) // 60 % 24, int(minute[0]) % 60, 0, 6,
+                                                          166 + int(minute[0]) // 1440, 0))
+        ok, playing, talking = run != 3, run != 5, False
+        for i in range(700):
+            dt = rnd.choice((0.0156, 0.05, 0.2, 0.45))
+            now[0] += dt
+            minute[0] += dt / 60 * (30 if run % 2 else 0)
+            if rnd.random() < 0.03:
+                talking = not talking
+            vol.talk = rnd.uniform(0.02, 0.6) if talking else rnd.uniform(0, 0.01)
+            if rnd.random() < 0.01:
+                playing = not playing
+            if run == 3 and i == 300:
+                ok = True   # Spotify opened after the alarm
+            vol.there = ok and not 400 < i < 410
+            do = None
+            if rnd.random() < 0.015:
+                do = ["volume", rnd.choice((0.05, -0.05))]
+                a._change_volume(do[1])
+            elif run in (2, 4, 6) and i in (100, 330, 520):
+                do = ["sleep", {100: 1 / 6, 330: 0.5, 520: 0}[i]]   # minutes, shortened
+                a._set_sleep(do[1])
+            for job in [j for j in jobs if j[0] <= now[0]]:
+                jobs.remove(job)
+                job[1]()
+            st = {"ok": ok, "playing": playing, "title": "S"}
+            a.st = st
+            sent.clear()
+            a._audio_tick(now[0], st, playing and ok)
+            a._alarm_tick(st)
+            a._sleep_tick(now[0], playing and ok)
+            if "pause" in sent:
+                playing = False
+            if "play" in sent:
+                playing = True
+            frames.append({"now": now[0], "ok": ok, "playing": st["playing"], "talk": vol.talk, "there": vol.there, "do": do,
+                           "clock": [s.time.strftime("%H:%M", s.time.localtime()), s.time.localtime().tm_yday],
+                           "volume": vol.v, "sent": list(sent), "mark": cfg.get("vol_restore"), "minutes": a._sleep_minutes()})
+        s.open_spotify, s.fullscreen_app = old
+        out.append({"cfg": {k: v for k, v in cfg.items() if k != "vol_restore"}, "first": frames[0]["volume"], "frames": frames,
+                    "start": rnd and None})
+    s.time.monotonic, s.time.localtime = clock, local
+    return out
+
+
+@part
+def share(px):
+    """The share card."""
+    from types import SimpleNamespace
+    rnd, app, out = random.Random(16), WidgetApp(), []
+    a, cover = app.a, abstract_cover(rnd, 300, 4)
+    cover_at, shown, real, home = px.add(cover), [], s.copy_image_to_clipboard, os.environ["USERPROFILE"]
+    s.copy_image_to_clipboard = lambda img: shown.append(img)
+    os.environ["USERPROFILE"] = TMP
+    a.toast = SimpleNamespace(show_message=lambda *x, **k: None)
+    for ui in ("material", "shadcn", "neu"):
+        for light, song, with_cover, lang in ((False, "plain", True, "en"), (True, "long", True, "tr"), (False, "japanese", False, "en"),
+                                              (True, "title only", False, "en")):
+            look = LOOK | {"ui": ui, "light": light, "lang": lang, "scale": 0.85}
+            app.set(look, VIEW | {"song": song, "cover": with_cover}, STRIP, cover, None)
+            a._render_base(True, [], None)
+            a._share_card()
+            out.append({"look": look, "song": SONGS[song], "cover": cover_at if with_cover else None, "out": px.add(shown.pop())})
+    s.copy_image_to_clipboard, os.environ["USERPROFILE"] = real, home
+    a.root.destroy()
+    return out
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["sheet"]:
         sheet(sys.argv[2])

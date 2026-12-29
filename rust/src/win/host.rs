@@ -1,20 +1,26 @@
 //! The real desktop behind the app: its window, Spotify, the volume mixer and the wallpaper.
 
 use super::desktop::{self, Monitor, Rect, Wallpaper};
-use super::spotify;
+use super::{clipboard, hotkeys, spotify};
 use super::window::{Kind, LayeredWindow, next_event};
 use crate::app::{App, Desktop, Pane, window_size};
 use crate::draw::image::{Rgb, Rgba};
-use crate::log::monotonic;
+use crate::log::{log, monotonic};
 use crate::media::{Command, Media};
+use crate::picture::write_png;
 use crate::player::TrackState;
+use crate::sound::Clock;
 use crate::volume::{AppVolume, CoreAudio};
+use std::path::Path;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use windows::Win32::Foundation::HWND;
 use windows::core::Result;
 
 pub struct Host {
     window: LayeredWindow,
     menu: Option<LayeredWindow>,
+    /// Made with the first toast, then kept.
+    toast: Option<LayeredWindow>,
     media: Media,
     volume: AppVolume<CoreAudio>,
     wallpaper: Wallpaper,
@@ -24,7 +30,7 @@ impl Host {
     pub fn new(media: Media, dpi: f64) -> Result<Host> {
         let (w, h) = window_size(dpi);
         let window = LayeredWindow::new("Coverglow", Kind::Desktop, w, h)?;
-        Ok(Host { window, menu: None, media, volume: AppVolume::new(CoreAudio), wallpaper: Wallpaper::default() })
+        Ok(Host { window, menu: None, toast: None, media, volume: AppVolume::new(CoreAudio), wallpaper: Wallpaper::default() })
     }
 }
 
@@ -45,7 +51,22 @@ impl Host {
         match pane {
             Pane::Widget => Some(&mut self.window),
             Pane::Menu => self.menu.as_mut(),
+            Pane::Toast => self.toast.as_mut(),
         }
+    }
+
+    fn windows(&self) -> impl Iterator<Item = (Pane, HWND)> {
+        let others = [(Pane::Menu, &self.menu), (Pane::Toast, &self.toast)];
+        let others = others.into_iter().filter_map(|(pane, w)| Some((pane, w.as_ref()?.hwnd())));
+        [(Pane::Widget, self.window.hwnd())].into_iter().chain(others)
+    }
+
+    fn own(&self) -> Vec<HWND> {
+        self.windows().map(|(_, hwnd)| hwnd).collect()
+    }
+
+    fn pane_of(&self, hwnd: HWND) -> Option<Pane> {
+        self.windows().find(|(_, own)| *own == hwnd).map(|(pane, _)| pane)
     }
 }
 
@@ -68,8 +89,9 @@ pub fn run_until(app: &mut App<Host>, until: Instant) {
 fn step(app: &mut App<Host>) {
     let wait = (app.due() - monotonic()).max(0.0);
     if let Some((hwnd, e)) = next_event(Instant::now() + Duration::from_secs_f64(wait)) {
-        let pane = if hwnd == app.host().window.hwnd() { Pane::Widget } else { Pane::Menu };
-        app.event(pane, e, monotonic());
+        if let Some(pane) = app.host().pane_of(hwnd) {
+            app.event(pane, e, monotonic());
+        }
     }
     let now = monotonic();
     if app.due() <= now {
@@ -79,6 +101,10 @@ fn step(app: &mut App<Host>) {
 
 impl Desktop for Host {
     fn show(&mut self, pane: Pane, img: &Rgba, rows: usize, move_to: Option<(i32, i32)>) {
+        if pane == Pane::Toast && self.toast.is_none() {
+            self.toast = LayeredWindow::new("CoverglowToast", Kind::Overlay, img.w, img.h).ok();
+            self.set_alpha(pane, 0); // it fades in
+        }
         if let Some(w) = self.pane(pane) {
             w.show(img, rows, move_to);
         }
@@ -128,12 +154,70 @@ impl Desktop for Host {
         all
     }
 
-    fn mouse_on_app(&self) -> bool {
-        desktop::own_window_at_cursor().is_some()
+    fn pane_at_cursor(&self) -> Option<Pane> {
+        self.pane_of(desktop::own_window_at_cursor()?)
+    }
+
+    fn place_toast(&mut self, at: (i32, i32)) {
+        if let Some(w) = &self.toast {
+            w.raise_to(at);
+        }
+    }
+
+    fn click_through(&mut self, on: bool) {
+        if let Some(w) = &self.toast {
+            w.click_through(on);
+        }
+    }
+
+    fn visible_cursor(&self) -> Option<(i32, i32)> {
+        desktop::visible_cursor()
+    }
+
+    fn fullscreen(&self) -> Option<Rect> {
+        desktop::fullscreen(&self.own())
+    }
+
+    fn front_area(&self) -> Rect {
+        desktop::front_area(self.window.hwnd(), &self.own())
+    }
+
+    fn desktop_in_front(&self) -> bool {
+        desktop::desktop_in_front()
+    }
+
+    fn clock(&self) -> Clock {
+        let now = chrono::Local::now();
+        Clock { time: now.format("%H:%M").to_string(), day: chrono::Datelike::ordinal(&now) }
+    }
+
+    fn sounding(&mut self, now: f64) -> Vec<String> {
+        self.volume.programs(now)
+    }
+
+    fn set_shortcuts(&mut self, on: bool) {
+        let set = if on { hotkeys::register_all } else { hotkeys::unregister_all };
+        set(self.window.hwnd());
+    }
+
+    fn copy_text(&mut self, text: &str) -> bool {
+        clipboard::copy_text(text)
+    }
+
+    fn copy_picture(&mut self, img: &Rgb) -> bool {
+        clipboard::copy_picture(img)
+    }
+
+    fn save_card(&mut self, name: &str, img: &Rgb) -> bool {
+        let Some(home) = std::env::var_os("USERPROFILE") else { return false };
+        let folder = Path::new(&home).join("Pictures").join("Coverglow");
+        let saved = std::fs::create_dir_all(&folder)
+            .and_then(|()| write_png(&folder.join(format!("{name}.png")), img));
+        saved.map_err(|e| log(&format!("could not save card: {e}"))).is_ok()
     }
 
     fn covered(&self, area: Rect) -> bool {
-        desktop::covered_by_foreground(area, &[self.window.hwnd()])
+        desktop::covered_by_foreground(area, &self.own())
     }
 
     fn open_menu(&mut self, (w, h): (usize, usize)) {

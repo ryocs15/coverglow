@@ -4,8 +4,11 @@
 pub(crate) mod card;
 mod mini;
 mod normal;
+mod share;
+mod toast;
 
 pub use mini::MINI_H;
+pub use toast::{MESSAGE, Message, TOAST, TOAST_NEXT};
 
 use crate::draw::image::{Rgb, Rgba};
 use crate::draw::painter::{Painter, Shape, Style, Ui};

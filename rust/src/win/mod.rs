@@ -1,6 +1,8 @@
 //! Talking to Windows.
 
+pub mod clipboard;
 pub mod desktop;
+pub mod hotkeys;
 pub mod host;
 pub mod spotify;
 pub mod startup;

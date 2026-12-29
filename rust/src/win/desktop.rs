@@ -21,6 +21,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SetWindowLongPtrW, SetWindowPos,
     SystemParametersInfoW, WindowFromPoint,
 };
+use windows::Win32::UI::Shell::{
+    QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_PRESENTATION_MODE, QUNS_RUNNING_D3D_FULL_SCREEN,
+    SHQueryUserNotificationState,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    CURSOR_SHOWING, CURSORINFO, GetCursorInfo, GetDesktopWindow, GetWindowRect,
+};
 use windows::core::{BOOL, w};
 
 /// Physical screen pixels.
@@ -274,4 +281,60 @@ impl Wallpaper {
         let (_, small) = self.small.as_ref()?;
         small.as_ref().map(|s| behind(s, monitor, area))
     }
+}
+
+// ---- toasts
+
+/// Top left corner of a w x h window in a corner ("br", "tr", "bl", "tl") of an area.
+pub fn toast_xy(area: Rect, w: i32, h: i32, corner: &str, margin: i32) -> (i32, i32) {
+    let (top, left) = (matches!(corner, "tr" | "tl"), matches!(corner, "bl" | "tl"));
+    let x = if left { area.left + margin } else { area.right - w - margin };
+    let y = if top { area.top + margin } else { area.bottom - h - margin };
+    (x, y)
+}
+
+/// The mouse pointer, None while it is hidden (e.g. by a game).
+pub fn visible_cursor() -> Option<(i32, i32)> {
+    let mut ci = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
+    // SAFETY: ci is valid and has its size set.
+    let ok = unsafe { GetCursorInfo(&mut ci) }.is_ok() && ci.flags == CURSOR_SHOWING;
+    ok.then_some((ci.ptScreenPos.x, ci.ptScreenPos.y))
+}
+
+/// Nothing but the desktop or the taskbar is in front.
+pub fn desktop_in_front() -> bool {
+    // SAFETY: plain call.
+    let hwnd = unsafe { GetForegroundWindow() };
+    hwnd.is_invalid() || is_shell(hwnd)
+}
+
+/// Work area of the monitor the user is on: that of the window in front, else the widget's.
+pub fn front_area(widget: HWND, own: &[HWND]) -> Rect {
+    // SAFETY: plain call.
+    let front = unsafe { GetForegroundWindow() };
+    let elsewhere = front.is_invalid() || own.contains(&front) || is_shell(front);
+    monitor_of(if elsewhere { widget } else { front }).work
+}
+
+/// The monitor a fullscreen program (game, film, presentation) covers: Windows says so, or the
+/// window in front covers at least 97% of it (borderless games open 1 px smaller).
+pub fn fullscreen(own: &[HWND]) -> Option<Rect> {
+    // SAFETY: plain calls; r is a valid place for the result.
+    let (state, front, r) = unsafe {
+        let state = SHQueryUserNotificationState().unwrap_or(QUNS_ACCEPTS_NOTIFICATIONS);
+        let front = GetForegroundWindow();
+        let mut r = RECT::default();
+        let _ = GetWindowRect(front, &mut r);
+        (state, front, r)
+    };
+    let surely = state == QUNS_RUNNING_D3D_FULL_SCREEN || state == QUNS_PRESENTATION_MODE;
+    if front.is_invalid() || own.contains(&front) || is_shell(front) {
+        // SAFETY: plain call.
+        return surely.then(|| monitor_of(unsafe { GetDesktopWindow() }).full);
+    }
+    let m = monitor_of(front).full;
+    let across = (r.right.min(m.right) - r.left.max(m.left)).max(0) as f64;
+    let down = (r.bottom.min(m.bottom) - r.top.max(m.top)).max(0) as f64;
+    let whole = (m.right - m.left) as f64 * (m.bottom - m.top) as f64;
+    (surely || state == QUNS_BUSY || across * down >= 0.97 * whole).then_some(m)
 }

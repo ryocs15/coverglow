@@ -1,12 +1,14 @@
 //! The open menu: fading in, changing pages, and closing at the right moment.
 
-use super::{App, Desktop, Pane, is_on};
+use super::{App, Desktop, Ears, Pane, is_on};
 use crate::draw::text::FontDirs;
 use crate::lang::{Lang, set_lang};
 use crate::menu::panel::Panel;
 use crate::menu::{Action, MenuState, Page, rows};
+use crate::share::{file_name, link};
 use crate::timing::next_due;
-use crate::widget::scheme;
+use crate::update::APP_VERSION;
+use crate::widget::{Message, Track, scheme};
 use crate::win::desktop::monitor_at;
 use crate::win::window::{Event, Key};
 use serde_json::Value;
@@ -68,19 +70,21 @@ impl<D: Desktop> App<D> {
         }
     }
 
-    fn menu_state(&self) -> MenuState<'_> {
+    fn menu_state(&self, now: f64) -> MenuState<'_> {
         let mut apps: Vec<String> =
             ["discord.exe", "ms-teams.exe", "zoom.exe", "slack.exe"].map(String::from).into();
         let chosen = self.cfg.get("duck_apps").unwrap_or_default();
+        apps.extend(self.sounding.iter().filter(|a| a.ends_with(".exe")).cloned());
         apps.extend(chosen.as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)));
         apps.sort();
         apps.dedup();
+        apps.retain(|a| a != "spotify.exe" && !a.starts_with("coverglow"));
         MenuState {
             cfg: &self.cfg,
             lang: self.look().lang,
             mini: is_on(&self.cfg, "mini"),
-            sleep_min: None,
-            sleep_choice: 0,
+            sleep_min: self.sound.sleep_minutes(now),
+            sleep_choice: self.sound.sleep_choice(),
             apps,
             startup: None,
         }
@@ -88,7 +92,10 @@ impl<D: Desktop> App<D> {
 
     pub(super) fn draw_menu(&mut self, now: f64) {
         let Some(page) = self.menu.as_ref().map(|m| m.panel.page()) else { return };
-        let rows = rows(page, &self.menu_state());
+        if page == Page::Duck {
+            self.sounding = self.d.sounding(now);
+        }
+        let rows = rows(page, &self.menu_state(now));
         let look = self.look();
         let pal = scheme(&look, self.widget.seed()); // already the new colours while the widget's fade
         let ms = self.frame_ms();
@@ -206,6 +213,14 @@ impl<D: Desktop> App<D> {
                 self.close_menu();
                 return self.d.open_spotify(None, None);
             }
+            Action::ShareLink => {
+                self.close_menu();
+                return self.share_link(now);
+            }
+            Action::ShareCard => {
+                self.close_menu();
+                return self.share_card(now);
+            }
             Action::Quit => {
                 self.close_menu();
                 self.quitting = true;
@@ -220,10 +235,71 @@ impl<D: Desktop> App<D> {
                 set_lang(lang);
                 self.widget.set_look(self.look());
             }
-            _ => {}
+            Action::Sleep(minutes) => {
+                self.sound.set_sleep(minutes as f64, now, &self.cfg, &mut Ears(&mut self.d, now));
+            }
+            Action::Alarm(on) => {
+                let mut alarm = self.cfg.get("alarm").unwrap_or_default();
+                alarm["on"] = on.into();
+                self.cfg.set("alarm", alarm);
+                self.cfg.save();
+                self.sound.reset_alarm();
+            }
+            Action::DuckApp(exe, on) => {
+                let apps = self.cfg.get("duck_apps").unwrap_or_default();
+                let mut apps: Vec<Value> = apps.as_array().cloned().unwrap_or_default();
+                apps.retain(|a| *a != exe);
+                if on {
+                    apps.push(exe.into());
+                }
+                self.cfg.set("duck_apps", apps.into());
+                self.cfg.save();
+            }
+            Action::PreviewToast => {
+                let st = &self.player.st;
+                let song = if st.title.is_empty() {
+                    ("Coverglow".into(), APP_VERSION.into())
+                } else {
+                    (st.title.clone(), st.artist.clone())
+                };
+                self.show_song_toast(&song, None, now);
+            }
+            Action::AlarmTime | Action::Startup(_) => {}
         }
         self.render(now);
         self.draw_menu(now);
+    }
+
+    /// Title and artist on the widget.
+    fn shown_song(&self) -> (String, String) {
+        match self.player.track() {
+            Track::Live(s) | Track::Offline(s) => (s.title.into(), s.artist.into()),
+            Track::None => Default::default(),
+        }
+    }
+
+    fn share_link(&mut self, now: f64) {
+        let (title, artist) = self.shown_song();
+        if self.d.copy_text(&link(&title, &artist)) {
+            let text = self.t("sh_link_ok");
+            self.say(Message { icon: '\u{E71B}', text, ..Message::default() }, 1.4, None, now);
+        }
+    }
+
+    fn share_card(&mut self, now: f64) {
+        let (title, artist) = self.shown_song();
+        if title.is_empty() {
+            return;
+        }
+        let card = self.widget.share_card(&title, &artist);
+        let (copied, saved) = (self.d.copy_picture(&card), self.d.save_card(&file_name(&title), &card));
+        let text = self.t(match (copied, saved) {
+            (true, true) => "sh_card_ok",
+            (true, false) => "wr_copied",
+            (false, true) => "sh_card_file",
+            _ => "sh_card_fail",
+        });
+        self.say(Message { icon: '\u{E91B}', text, ..Message::default() }, 1.4, None, now);
     }
 
     /// Change a setting and let it take effect.
@@ -247,6 +323,10 @@ impl<D: Desktop> App<D> {
                 let alpha = self.target_alpha();
                 self.d.set_alpha(Pane::Widget, alpha);
             }
+            "hotkeys" => {
+                let on = is_on(&self.cfg, key);
+                self.d.set_shortcuts(on);
+            }
             "hover_opaque" | "idle_opacity" => self.step_alpha(now),
             _ => {}
         }
@@ -255,6 +335,6 @@ impl<D: Desktop> App<D> {
     /// Where in the menu's window the row or button with this text is (tests).
     pub fn menu_row(&self, text: &str) -> Option<(i32, i32)> {
         let panel = &self.menu.as_ref()?.panel;
-        panel.place_of(&rows(panel.page(), &self.menu_state()), text)
+        panel.place_of(&rows(panel.page(), &self.menu_state(self.last_tick)), text)
     }
 }
