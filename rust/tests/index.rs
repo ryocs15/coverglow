@@ -65,3 +65,22 @@ fn year_data_matches_python() {
         assert!(near(&got, want), "{year}: {got}\n{want}");
     }
 }
+
+/// Ten years with 60 different songs a day.
+#[test]
+#[ignore = "measures"]
+fn how_long_a_large_history_takes() {
+    let days: Days = (0..3650)
+        .map(|d| {
+            let date = chrono::NaiveDate::from_ymd_opt(2015, 1, 1).unwrap() + chrono::Days::new(d);
+            let tracks: serde_json::Map<_, _> = (0..60).map(|i| (format!("Song {}\tArtist {}", (d * 7 + i * 131) % 20000, i % 50), json!(200.0))).collect();
+            (date.to_string(), serde_json::from_value(json!({"tracks": tracks})).unwrap())
+        })
+        .collect();
+    let none = Days::new();
+    let at = std::time::Instant::now();
+    let index = Index::new(&days, &none);
+    let made = at.elapsed();
+    let n = index.search("song").len();
+    println!("index {made:?}, search {:?}, {n} rows", at.elapsed() - made);
+}

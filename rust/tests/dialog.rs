@@ -414,7 +414,7 @@ fn sheet() -> (Sheet<u8>, Kit) {
     let (mut s, mut kit) = (Sheet::default(), Kit::new(&look, 1.0, scheme(&look, DEFAULT_SEED)));
     let ink = kit.pal["on_surface"];
     let (x, mut y) = PAD;
-    y += s.link(&mut kit, (x, y), "a link", (10, false), ink, 300, 3).1;
+    y += s.link(&mut kit, (x, y), "a link", ((10, false), ink), 300, 3).1;
     y += s.field(&kit, (x, y), 400.0).1;
     let kinds = [("One", (ButtonKind::Filled, false), 1), ("Two", (ButtonKind::Text, true), 2)];
     y += s.buttons_from_right(&mut kit, (x + 400, y), 8, &kinds).1;

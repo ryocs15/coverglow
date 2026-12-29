@@ -8,13 +8,11 @@ use crate::job::Job;
 use crate::lang::{Lang, t_in};
 use crate::log::log;
 use crate::palette::{Palette, Rgb as Color};
-use crate::web::{FoundSong, WebError};
+use crate::web::{Found, FoundSong, WebError};
 use crate::widget::Look;
 use crate::win::window::Event;
 use std::rc::Rc;
 use std::sync::Arc;
-
-pub type Found = Result<Vec<(FoundSong, Option<Arc<Rgb>>)>, WebError>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Spot {

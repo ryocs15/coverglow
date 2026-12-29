@@ -99,7 +99,7 @@ impl<A: Copy + PartialEq> Sheet<A> {
         self.put_lines(kit, at, n, font, |lines| What::Text { lines, font, ink })
     }
 
-    pub fn link(&mut self, kit: &mut Kit, at: (i32, i32), text: &str, font: Type, ink: Color, wrap: i32, to: A) -> (i32, i32) {
+    pub fn link(&mut self, kit: &mut Kit, at: (i32, i32), text: &str, (font, ink): (Type, Color), wrap: i32, to: A) -> (i32, i32) {
         let n = lines(kit, text, font, Some(wrap));
         self.put_lines(kit, at, n, font, |lines| What::Link { to, lines, font, ink })
     }

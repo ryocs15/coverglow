@@ -122,6 +122,9 @@ pub struct Web {
     liking: Mutex<()>,
 }
 
+/// What a search found, with small covers.
+pub type Found = Result<Vec<(FoundSong, Option<Arc<Rgb>>)>, WebError>;
+
 impl Web {
     /// Without the thread that asks regularly.
     pub fn new(cfg: Arc<Config>, http: Arc<dyn Http>, cache: PathBuf) -> Arc<Web> {
@@ -451,7 +454,7 @@ impl Web {
 
     // ---- search and details; these take a while
 
-    pub fn search(&self, text: &str) -> Result<Vec<(FoundSong, Option<Arc<Rgb>>)>, WebError> {
+    pub fn search(&self, text: &str) -> Found {
         let path = format!("/search?{}", query(&[("q", text), ("type", "track"), ("limit", "8")]));
         let songs = found_songs(&self.session.call(Method::Get, &path, None)?);
         Ok(thread::scope(|s| {

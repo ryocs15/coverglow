@@ -272,12 +272,11 @@ impl DialogWindow {
     pub fn field_text(&self) -> String {
         let Some(field) = edit(self.hwnd, |e| e.hwnd) else { return String::new() };
         // SAFETY: our own window; the buffer's length goes along.
-        let text = unsafe {
+        unsafe {
             let mut buffer = vec![0u16; GetWindowTextLengthW(field) as usize + 1];
             let n = GetWindowTextW(field, &mut buffer) as usize;
             String::from_utf16_lossy(&buffer[..n])
-        };
-        text
+        }
     }
 
     /// Give the keyboard to the field, or to the window itself.

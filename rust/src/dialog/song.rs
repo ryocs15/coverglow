@@ -164,7 +164,7 @@ impl SongDialog {
             if x > left && x + w + comma > left + wrap {
                 (x, y) = (left, y + high);
             }
-            let (w, h) = s.link(kit, (x, y), name, (11, false), ink, wrap, Spot::Artist(i));
+            let (w, h) = s.link(kit, (x, y), name, ((11, false), ink), wrap, Spot::Artist(i));
             high = high.max(h);
             x += w;
             if comma > 0 {
@@ -173,7 +173,7 @@ impl SongDialog {
             wide = wide.max(x - left);
         }
         y += high + 2;
-        let (w, h) = s.link(kit, (left, y), album, (10, false), dim, wrap, Spot::Album);
+        let (w, h) = s.link(kit, (left, y), album, ((10, false), dim), wrap, Spot::Album);
         wide = wide.max(w);
         y += h + 10;
 
