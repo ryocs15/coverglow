@@ -32,8 +32,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CW_USEDEFAULT, CallWindowProcW, CreateWindowExW, DefWindowProcW, DestroyWindow, EN_CHANGE, EN_KILLFOCUS,
     EN_SETFOCUS, ES_AUTOHSCROLL, GWLP_WNDPROC, GetClientRect, GetParent, GetWindowRect, GetWindowTextLengthW,
     GetWindowTextW, SW_SHOW, SWP_NOACTIVATE, SWP_NOZORDER, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-    SetWindowPos, SetWindowTextW, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CHAR, WM_COMMAND, WM_CTLCOLOREDIT,
-    WM_KEYDOWN, WM_SETFOCUS, WM_SETFONT, WNDPROC, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_SYSMENU,
+    SetWindowPos, ShowWindow, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CHAR, WM_COMMAND, WM_CTLCOLOREDIT,
+    SC_KEYMENU, WM_KEYDOWN, WM_SETFOCUS, WM_SETFONT, WM_SYSCOMMAND, WNDPROC, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_SYSMENU,
     WS_VISIBLE,
 };
 use windows::core::{HSTRING, Result, w};
@@ -112,7 +112,8 @@ fn edit<T>(dialog: HWND, f: impl FnOnce(&mut Edit) -> T) -> Option<T> {
 unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_COMMAND => match (wp.0 >> 16) as u32 {
-            EN_CHANGE => push(hwnd, Event::Typed),
+            // not for the text it is made with
+            EN_CHANGE if edit(hwnd, |_| ()).is_some() => push(hwnd, Event::Typed),
             EN_SETFOCUS => {
                 edit(hwnd, |e| e.wanted = true);
                 push(hwnd, Event::FieldFocus(true));
@@ -130,6 +131,8 @@ unsafe extern "system" fn dialog_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                 return LRESULT(brush.0 as isize);
             }
         }
+        // Alt tapped alone (we do that ourselves to bring Spotify to the front) would open the window's menu, which holds the thread
+        WM_SYSCOMMAND if wp.0 & 0xFFF0 == SC_KEYMENU as usize && lp.0 == 0 => return LRESULT(0),
         WM_SETFOCUS => {
             if let Some(field) = edit(hwnd, |e| e.wanted.then_some(e.hwnd)).flatten() {
                 // SAFETY: our own window.
@@ -249,7 +252,7 @@ impl DialogWindow {
             let high = height(font).min(y1 - y0);
             let style = WS_CHILD | WS_VISIBLE | WINDOW_STYLE(ES_AUTOHSCROLL as u32);
             let made = CreateWindowExW(
-                WINDOW_EX_STYLE(0), w!("EDIT"), None, style, x0, y0 + (y1 - y0 - high) / 2, x1 - x0, high,
+                WINDOW_EX_STYLE(0), w!("EDIT"), &HSTRING::from(text), style, x0, y0 + (y1 - y0 - high) / 2, x1 - x0, high,
                 Some(self.hwnd), None, None, None,
             );
             let hwnd = match made {
@@ -265,8 +268,8 @@ impl DialogWindow {
             let field = Edit { hwnd, font, brush: CreateSolidBrush(back), ink, back, usual, wanted: true };
             EDITS.with_borrow_mut(|all| all.insert(self.hwnd.0 as isize, field));
             SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(0)));
-            SetWindowTextW(hwnd, &HSTRING::from(text))
         }
+        Ok(())
     }
 
     pub fn field_text(&self) -> String {

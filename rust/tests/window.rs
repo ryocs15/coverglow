@@ -172,6 +172,26 @@ fn the_window_works() {
     let end = Instant::now() + Duration::from_millis(300);
     let asks = std::iter::from_fn(|| next_event(end)).filter(|e| *e == (dialog.hwnd(), Event::Paint)).count();
     assert_eq!(asks, 1);
+    // Alt tapped alone, as when Spotify is brought to the front, must not start Windows' menu mode: it holds the thread
+    let window = dialog.hwnd().0 as usize;
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        // SAFETY: only a message; it ends the menu mode, so that a failing test ends too.
+        let _ = unsafe { PostMessageW(Some(windows::Win32::Foundation::HWND(window as *mut _)), WM_CANCELMODE, WPARAM(0), LPARAM(0)) };
+    });
+    let at = Instant::now();
+    // SAFETY: our own window.
+    unsafe { SendMessageW(dialog.hwnd(), WM_SYSCOMMAND, Some(WPARAM(SC_KEYMENU as usize)), Some(LPARAM(0))) };
+    assert!(at.elapsed() < Duration::from_millis(200), "{:?}", at.elapsed());
+    events(Duration::from_millis(450));
+    // a field that is put there says nothing: nobody typed
+    for text in ["", "ab"] {
+        let mut d = DialogWindow::new("Test", (320, 200), ([20, 30, 40], [255; 3])).unwrap();
+        let field = Field { area: [30, 40, 290, 84], font: FieldFont::Mono, font_size: 16, ink: [250; 3], back: [40, 50, 60] };
+        d.place_field(&field, text).unwrap();
+        assert_eq!(d.field_text(), text);
+        assert!(!events(Duration::from_millis(50)).contains(&Event::Typed), "{text:?}");
+    }
     drop(dialog);
 
     the_text_field_works();

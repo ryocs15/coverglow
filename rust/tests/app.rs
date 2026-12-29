@@ -1734,6 +1734,18 @@ fn without_an_account_it_offers_to_connect() {
 }
 
 #[test]
+fn an_open_search_works_after_connecting_elsewhere() {
+    let (mut t, _) = online(json!({"client_id": ""}), song("S", true));
+    t.pass(1.0);
+    t.event(Event::Shortcut(Shortcut::Search));
+    assert!(t.says(Kind::Search, &en("s_need")));
+    t.app.config().set("client_id", json!("c"));
+    search_for(&mut t, "found");
+    t.wait("the songs", |t| t.says(Kind::Search, "Found 1"));
+    assert!(!t.says(Kind::Search, &en("connect_btn")));
+}
+
+#[test]
 fn without_permission_it_offers_to_reconnect() {
     let (mut t, net) = online(json!({"scopes": "user-read-playback-state"}), song("S", true));
     t.pass(1.0);

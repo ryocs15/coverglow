@@ -35,7 +35,6 @@ pub struct SearchDialog {
     kit: Kit,
     sheet: Sheet<Spot>,
     lang: Lang,
-    connected: bool,
     /// Show the button that leads to the connect window.
     offer: bool,
     query: String,
@@ -58,7 +57,6 @@ impl SearchDialog {
             kit: Kit::new(look, s, pal),
             sheet: Sheet::default(),
             lang: look.lang,
-            connected,
             offer: !connected,
             query: String::new(),
             songs: Vec::new(),
@@ -141,6 +139,7 @@ impl SearchDialog {
 
     pub fn search_with(&mut self, job: Job<Found>, now: f64) {
         (self.searching, self.look_at) = (Some(job), now + LOOK);
+        self.offer = false;
         self.tell("loading");
     }
 
@@ -224,7 +223,7 @@ impl Dialog for SearchDialog {
             SheetEvent::Close => Outcome::Close,
             SheetEvent::Submit => {
                 let query = self.query.trim();
-                if query.is_empty() || !self.connected { Outcome::Nothing } else { Outcome::Do(Deed::Search(query.into())) }
+                if query.is_empty() { Outcome::Nothing } else { Outcome::Do(Deed::Search(query.into())) }
             }
             SheetEvent::Chosen(Spot::Play(i)) => Outcome::Do(Deed::PlaySong(uri(i))),
             SheetEvent::Chosen(Spot::Queue(i)) => Outcome::Do(Deed::QueueSong(uri(i))),

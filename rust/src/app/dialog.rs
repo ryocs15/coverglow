@@ -339,6 +339,9 @@ impl<D: Desktop> App<D> {
             }
             Deed::Search(text) => {
                 let web = self.lists.web.clone();
+                if !web.session().connected() {
+                    return; // the window says so already
+                }
                 let Some(d) = self.search_window() else { return };
                 d.search_with(Job::start(move || web.search(&text)), now);
                 self.redraw_dialog(Kind::Search);
