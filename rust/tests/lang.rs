@@ -7,7 +7,7 @@ fn string_tables_have_the_same_keys() {
     tr.sort();
     en.sort();
     assert_eq!(tr, en);
-    assert_eq!(tr.len(), 269);
+    assert_eq!(tr.len(), 270);
 }
 
 #[test]
@@ -26,4 +26,12 @@ fn values_are_filled_in_once() {
 fn the_chosen_language_is_used() {
     set_lang(Lang::En);
     assert!(current() == Lang::En && t("dlg_close", &[]) == "Close");
+}
+
+#[test]
+fn every_text_the_app_asks_for_exists() {
+    // the names that are put together at run time
+    for key in ["sl_hours", "sl_tracks", "sl_artists"] {
+        assert!(table(Lang::En).contains_key(key) && table(Lang::Tr).contains_key(key), "{key}");
+    }
 }

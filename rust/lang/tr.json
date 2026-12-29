@@ -267,5 +267,6 @@
  "dlg_invalid": "Geçerli bir Client ID yapıştır.",
  "dlg_ok": "Bağlandı ✓",
  "dlg_connect": "Bağla",
- "dlg_close": "Kapat"
+ "dlg_close": "Kapat",
+ "sl_hours": "Saat"
 }

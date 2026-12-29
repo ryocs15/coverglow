@@ -267,5 +267,6 @@
  "dlg_invalid": "Paste a valid Client ID.",
  "dlg_ok": "Connected ✓",
  "dlg_connect": "Connect",
- "dlg_close": "Close"
+ "dlg_close": "Close",
+ "sl_hours": "Hours"
 }

@@ -14,6 +14,7 @@ pub mod lyrics;
 pub mod stats;
 pub mod summary;
 pub mod history;
+pub mod index;
 pub mod import;
 pub mod dialog;
 pub mod draw;

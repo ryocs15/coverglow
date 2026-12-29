@@ -37,7 +37,8 @@ def put(rel, data, base=OUT, indent=1):
     written.append(os.path.relpath(path, ROOT))
 
 
-# string tables
+# string tables; the one text that 1.4.1 forgot (it shows the key), added with the user's yes
+s.STRINGS["tr"]["sl_hours"], s.STRINGS["en"]["sl_hours"] = "Saat", "Hours"
 for lang in ("tr", "en"):
     put(f"{lang}.json", s.STRINGS[lang], base=os.path.join(RUST, "lang"))
 
@@ -269,6 +270,31 @@ for today in ("2026-03-01", "2026-01-01", "2024-02-29", "2026-02-28", "2025-12-3
         cases.append({"today": today, "data": name, "sums": sums, "streaks": app._streaks(), "since": since,
                       "last_year": app._last_year_today()})
 put("summary.json", {"live": live, "imported": imported, "cases": cases}, indent=None)
+
+
+# search in the listening history, and the numbers of a year
+def heard_day(rnd):
+    names = [("Gece", "Şarkıcı İnci"), ("ISINMA", "Ilgaz"), ("Été", "Beyoncé"), ("夜明けのうた", "星野"), ("Gece", "Other"), ("ﬁne", "Straße"),
+             ("No artist", "")] + [(f"Song {i}", f"Artist {i % 12}") for i in range(200)]
+    tracks = {f"{t}\t{a}": rnd.uniform(20, 900) for t, a in rnd.sample(names, 9)}
+    artists = {}
+    for k, v in tracks.items():
+        artists[k.partition("\t")[2]] = artists.get(k.partition("\t")[2], 0.0) + v
+    return {"sec": rnd.choice((30.0, sum(tracks.values()))), "plays": rnd.randint(1, 20), "artists": artists, "tracks": tracks,
+            "counts": {k: rnd.randint(1, 4) for k in list(tracks)[:6]}, "hours": {str(h): rnd.uniform(1, 3000) for h in rnd.sample(range(24), 3)}}
+
+
+rnd = random.Random(12)
+im = {(date(2023, 11, 20) + timedelta(days=i)).isoformat(): heard_day(rnd) for i in range(500) if rnd.random() < .8}
+lv = {(date(2025, 3, 1) + timedelta(days=i)).isoformat(): heard_day(rnd) for i in range(60) if rnd.random() < .8}
+app = SimpleNamespace(cfg={}, stats={"days": lv}, imported=im, import_ver=0, _norm=s.App._norm)
+for fn in ("_stat_get", "_index_imported", "_history_index", "history_search", "_year_data"):
+    setattr(app, fn, getattr(s.App, fn).__get__(app))
+app._index_imported()
+texts = ["İnci ILGAZ ı i I", "ŞARKI şçğüö", "Été Ångström", "ﬁne ﬀ", "Straße", "夜明けのうた ガ", "한국어", "ΣΊΣΥΦΟΣ", "", "Ⅷ ½"]
+searches = [[q, app.history_search(q)] for q in ("gece", "INCI", "ete beyonce", "星野", "song", "artist 1 song", "zzz", "", "  ", "fine", "o")]
+put("index.json", {"live": lv, "imported": im, "norm": [[t, s.App._norm(t)] for t in texts], "searches": searches,
+                   "years": {y: app._year_data(y) for y in (2023, 2024, 2025, 2020)}}, indent=None)
 
 # a token encrypted by Python's DPAPI code (fake value)
 put("dpapi_config.json", {"client_id": "x",

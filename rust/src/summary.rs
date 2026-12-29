@@ -5,6 +5,7 @@ use crate::lang::{Lang, t_in};
 use crate::stats::{Day, stat_get};
 use chrono::{Datelike, Days as DayCount, NaiveDate};
 use indexmap::IndexMap;
+use std::collections::BTreeSet;
 
 /// By date, "2026-01-31".
 pub type Days = IndexMap<String, Day>;
@@ -103,9 +104,9 @@ fn month_after(y: i32, m: u32) -> (i32, u32) {
 }
 
 /// The most listened first; equal ones stay in their order.
-fn top<T>(mut all: Vec<(T, f64)>) -> Vec<(T, f64)> {
+fn top<T>(mut all: Vec<(T, f64)>, most: usize) -> Vec<(T, f64)> {
     all.sort_by(|a, b| b.1.total_cmp(&a.1));
-    all.truncate(3);
+    all.truncate(most);
     all
 }
 
@@ -224,8 +225,8 @@ pub fn summary(live: &Days, imported: &Days, period: Period, today: NaiveDate, l
     };
     Summary {
         tiles,
-        top_artists: top(artists.into_iter().collect()).into_iter().map(|(a, sec)| (a.into(), sec)).collect(),
-        top_tracks: top(tracks.into_iter().collect()).into_iter().map(track).collect(),
+        top_artists: top(artists.into_iter().collect(), 3).into_iter().map(|(a, sec)| (a.into(), sec)).collect(),
+        top_tracks: top(tracks.into_iter().collect(), 3).into_iter().map(track).collect(),
         title,
         up,
         bars: bars.iter().map(bar).collect(),
@@ -250,6 +251,55 @@ pub fn streaks(live: &Days, imported: &Days, today: NaiveDate) -> (u32, u32) {
     (if goes_on { run } else { 0 }, best)
 }
 
+/// Everything the yearly recap shows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct YearData {
+    pub total: f64,
+    pub plays: u64,
+    pub months: [f64; 12],
+    /// Monday first.
+    pub weekdays: [f64; 7],
+    pub hours: [f64; 24],
+    /// Most days in a row with music.
+    pub streak: u32,
+    /// The five most heard.
+    pub artists: Vec<(String, f64)>,
+    /// "title\tartist"
+    pub songs: Vec<(String, f64)>,
+}
+
+pub fn year_data(live: &Days, imported: &Days, year: i32) -> YearData {
+    let all: BTreeSet<&String> = live.keys().chain(imported.keys()).collect();
+    let days: Vec<_> = all.into_iter().filter_map(|k| Some((date(k)?, stat_get(live, imported, k)?))).filter(|(d, _)| d.year() == year).collect();
+    let (mut months, mut weekdays, mut hours) = ([0.0; 12], [0.0; 7], [0.0; 24]);
+    let (mut artists, mut songs) = (IndexMap::new(), IndexMap::new());
+    for (date, d) in &days {
+        months[date.month0() as usize] += d.sec;
+        weekdays[date.weekday().num_days_from_monday() as usize] += d.sec;
+        for (h, sec) in &d.hours {
+            if let Some(hour) = h.parse::<usize>().ok().and_then(|h| hours.get_mut(h)) {
+                *hour += sec;
+            }
+        }
+        for (names, sums) in [(&d.artists, &mut artists), (&d.tracks, &mut songs)] {
+            for (name, sec) in names {
+                *sums.entry(name.clone()).or_insert(0.0) += sec;
+            }
+        }
+    }
+    let only = days.iter().map(|(date, d)| (iso(*date), (*d).clone())).collect();
+    YearData {
+        total: days.iter().map(|(_, d)| d.sec).sum::<f64>() + 0.0, // not -0 for an empty year
+        plays: days.iter().map(|(_, d)| d.plays).sum(),
+        months,
+        weekdays,
+        hours,
+        streak: streaks(&only, &Days::new(), day(year, 12, 31)).1,
+        artists: top(artists.into_iter().collect(), 5),
+        songs: top(songs.into_iter().collect(), 5),
+    }
+}
+
 /// "since Mar 2021": when this artist was first heard; "" if never.
 pub fn since(live: &Days, imported: &Days, artist: &str, lang: Lang) -> String {
     let first = |days: &Days| days.iter().filter(|(_, d)| d.artists.contains_key(artist)).filter_map(|(k, _)| date(k)).min();
@@ -262,7 +312,7 @@ pub fn since(live: &Days, imported: &Days, artist: &str, lang: Lang) -> String {
 pub fn last_year_today(live: &Days, imported: &Days, today: NaiveDate) -> Option<(String, String, f64)> {
     let day = today.with_year(today.year() - 1).or_else(|| NaiveDate::from_ymd_opt(today.year() - 1, 2, 28))?;
     let tracks = &stat_get(live, imported, &iso(day))?.tracks;
-    let (key, sec) = top(tracks.iter().map(|(k, v)| (k, *v)).collect()).into_iter().next()?;
+    let (key, sec) = top(tracks.iter().map(|(k, v)| (k, *v)).collect(), 1).into_iter().next()?;
     let (title, artist) = key.split_once('\t').unwrap_or((key, ""));
     Some((title.into(), artist.into(), sec))
 }
