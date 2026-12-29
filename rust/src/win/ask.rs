@@ -5,7 +5,7 @@ use super::com;
 use crate::job::Job;
 use crate::log::log;
 use std::path::PathBuf;
-use windows::Win32::Foundation::{ERROR_CANCELLED, HWND};
+use windows::Win32::Foundation::{ERROR_CANCELLED, HWND, LPARAM};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
@@ -13,9 +13,9 @@ use windows::Win32::UI::Shell::{
     IShellItem, SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    IDYES, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
+    EnumWindows, GetClassNameW, GetWindowThreadProcessId, IDYES, IsWindowVisible, SetForegroundWindow, MB_DEFBUTTON2, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MB_YESNO, MessageBoxW,
 };
-use windows::core::{HRESULT, HSTRING, Result, w};
+use windows::core::{BOOL, HRESULT, HSTRING, Result, w};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sign {
@@ -75,6 +75,26 @@ pub fn start(ask: Ask, over: Option<HWND>) -> Job<Answer> {
             }
         }
     })
+}
+
+/// Bring the open one to the front.
+pub fn raise() {
+    unsafe extern "system" fn look(hwnd: HWND, _: LPARAM) -> BOOL {
+        let (mut name, mut pid) = ([0u16; 16], 0);
+        // SAFETY: both are valid places for the results; Windows may refuse the last call.
+        unsafe {
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            let len = GetClassNameW(hwnd, &mut name) as usize;
+            // the class of all of Windows' own dialogs
+            let found = pid == std::process::id() && String::from_utf16_lossy(&name[..len]) == "#32770" && IsWindowVisible(hwnd).as_bool();
+            if found {
+                let _ = SetForegroundWindow(hwnd);
+            }
+            (!found).into()
+        }
+    }
+    // SAFETY: plain call; stopping early counts as an error.
+    let _ = unsafe { EnumWindows(Some(look), LPARAM(0)) };
 }
 
 fn path(item: &IShellItem) -> Result<PathBuf> {

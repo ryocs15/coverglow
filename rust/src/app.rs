@@ -76,6 +76,7 @@ pub trait Desktop {
     fn focus_field(&mut self, kind: Kind, on: bool);
     /// Show one of Windows' own dialogs; the last one was answered before.
     fn ask(&mut self, question: Ask);
+    fn raise_question(&mut self);
     /// None: not answered yet.
     fn answer(&mut self) -> Option<Answer>;
     fn menu_has_focus(&self) -> bool;

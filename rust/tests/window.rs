@@ -3,8 +3,8 @@
 use coverglow::draw::image::{Image, Rgba};
 use coverglow::dialog::{Field, FieldFont};
 use coverglow::draw::painter::Ui;
-use coverglow::win::desktop::Rect;
-use coverglow::win::dialog::{DialogWindow, fit};
+use coverglow::win::desktop::{Monitor, Rect};
+use coverglow::win::dialog::{DialogWindow, fit, grown};
 use coverglow::win::hotkeys::{Shortcut, register, unregister};
 use coverglow::win::window::{Event, Key, Kind, LayeredWindow, next_event};
 use std::time::{Duration, Instant};
@@ -265,4 +265,13 @@ fn a_grown_window_stays_on_the_screen() {
     assert_eq!(at(300, 700, 500, 600), (300, 440));
     assert_eq!(at(-20, 900, 500, 1200), (0, 0)); // higher than the screen: the title bar stays reachable
     assert_eq!(at(1800, 10, 500, 100), (1420, 10));
+}
+
+#[test]
+fn a_window_grows_on_the_monitor_that_holds_its_middle() {
+    let monitor = |left, right| Rect { left, top: 0, right, bottom: 1040 };
+    let all = [monitor(0, 1920), monitor(1920, 3840)].map(|r| Monitor { full: r, work: r });
+    let window = |left| Rect { left, top: 300, right: left + 500, bottom: 500 };
+    assert_eq!(grown(window(1910), (500, 400), &all), (1920, 300)); // 10 pixels are on the left one
+    assert_eq!(grown(window(1500), (500, 400), &all), (1420, 300));
 }

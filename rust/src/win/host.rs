@@ -289,6 +289,10 @@ impl Desktop for Host {
         self.question = Some(ask::start(question, over));
     }
 
+    fn raise_question(&mut self) {
+        ask::raise();
+    }
+
     fn answer(&mut self) -> Option<Answer> {
         let answer = self.question.as_ref()?.take()?;
         self.question = None;

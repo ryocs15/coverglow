@@ -2,7 +2,7 @@
 // shortcut: Windows holds the thread while the user drags the title bar, so the widget stands still
 // for that moment; a thread of its own if a dialog is ever open for long.
 
-use super::desktop::{Rect, monitor_at, monitors};
+use super::desktop::{Monitor, Rect, monitor_at, monitors};
 use super::window::{Event, forget, handle, push, register, set_cursor};
 use crate::dialog::{Field, FieldFont};
 use crate::draw::image::Rgba;
@@ -186,6 +186,14 @@ pub fn fit(window: Rect, work: Rect) -> (i32, i32) {
     (to(window.left, window.right, work.left, work.right), to(window.top, window.bottom, work.top, work.bottom))
 }
 
+/// Where a window goes when its size changes: it stays on the monitor that holds its middle.
+pub fn grown(window: Rect, (wide, high): (i32, i32), all: &[Monitor]) -> (i32, i32) {
+    let (left, top) = (window.left, window.top);
+    let middle = ((left + window.right) / 2, (top + window.bottom) / 2);
+    let new = Rect { left, top, right: left + wide, bottom: top + high };
+    monitor_at(middle, all).map_or((left, top), |m| fit(new, m.work))
+}
+
 impl DialogWindow {
     /// w, h: of the content. It appears with its first picture.
     pub fn new(title: &str, (w, h): (usize, usize), (back, ink): (Color, Color)) -> Result<DialogWindow> {
@@ -234,9 +242,7 @@ impl DialogWindow {
         // SAFETY: our own window.
         let _ = unsafe { GetWindowRect(self.hwnd, &mut now) };
         let (wide, high) = (w + self.frame.0, h + self.frame.1);
-        let there = Rect { left: now.left, top: now.top, right: now.left + wide, bottom: now.top + high };
-        let monitor = monitor_at((now.left, now.top), &monitors()).map(|m| m.work);
-        let (x, y) = monitor.map_or((now.left, now.top), |work| fit(there, work));
+        let (x, y) = grown(now.into(), (wide, high), &monitors());
         // SAFETY: as above.
         let _ = unsafe { SetWindowPos(self.hwnd, None, x, y, wide, high, SWP_NOZORDER | SWP_NOACTIVATE) };
     }

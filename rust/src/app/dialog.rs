@@ -220,12 +220,13 @@ impl<D: Desktop> App<D> {
         }
     }
 
-    /// Ask the user; unless there is a question already.
+    /// Ask the user; if there is a question already, that one comes to the front.
     pub(super) fn ask(&mut self, about: Asked, question: Ask) {
-        if self.asked.is_none() {
-            self.asked = Some(about);
-            self.d.ask(question);
+        if self.asked.is_some() {
+            return self.d.raise_question();
         }
+        self.asked = Some(about);
+        self.d.ask(question);
     }
 
     /// Each tick: did the user answer?
@@ -352,6 +353,9 @@ impl<D: Desktop> App<D> {
             Deed::OpenPage(hit) => self.open_page(hit),
             Deed::SearchSpotify(text) => self.search(&text),
             Deed::RenewIndex => {
+                if !self.dialogs.iter().any(|d| d.kind() == Kind::History) {
+                    return; // the totals take a moment with a large history
+                }
                 let index = self.index();
                 let open = self.dialogs.iter_mut().find_map(|d| if let Open::History(d) = d { Some(d) } else { None });
                 if let Some(d) = open {

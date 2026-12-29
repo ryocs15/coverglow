@@ -56,6 +56,7 @@ struct World {
     dialogs: HashMap<Kind, DialogWindow>,
     raised: u32,
     asked: Vec<Ask>,
+    question_raised: u32,
     answer: Option<Answer>,
     /// A game or film in front, and whether it shows the mouse.
     fullscreen: Option<Rect>,
@@ -165,6 +166,9 @@ impl Desktop for Fake {
     }
     fn ask(&mut self, question: Ask) {
         self.0.borrow_mut().asked.push(question);
+    }
+    fn raise_question(&mut self) {
+        self.0.borrow_mut().question_raised += 1;
     }
     fn answer(&mut self) -> Option<Answer> {
         self.0.borrow_mut().answer.take()
@@ -2030,6 +2034,7 @@ fn the_saved_recap_is_named() {
     t.press(Kind::Recap, &en("wr_save"));
     t.press(Kind::Recap, &en("wr_save")); // one question at a time
     assert_eq!(t.w().asked, [Ask::SaveFile { name: format!("spotify-{year}.png") }]);
+    assert_eq!(t.w().question_raised, 1); // the click shows which one is waiting
     t.set().answer = Some(Answer::Files(vec![])); // cancelled
     t.pass(1.0);
     assert!(!t.says(Kind::Recap, "✓"));
