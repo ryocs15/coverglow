@@ -9,3 +9,4 @@ pub mod lang;
 pub mod timing;
 pub mod update;
 pub mod palette;
+pub mod lyrics;
