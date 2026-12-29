@@ -1,0 +1,14 @@
+[
+ {
+  "ts": "2015-06-01T12:00:00Z",
+  "ms_played": 200000,
+  "master_metadata_track_name": "Old",
+  "master_metadata_album_artist_name": "Ancient"
+ },
+ {
+  "ts": "2025-06-01T12:30:00Z",
+  "ms_played": 61234,
+  "master_metadata_track_name": "Song",
+  "master_metadata_album_artist_name": "Artist"
+ }
+]

@@ -1,0 +1,21 @@
+[
+ {
+  "endTime": "2025-06-01 12:00",
+  "msPlayed": 200000,
+  "trackName": "Song",
+  "artistName": "Artist"
+ },
+ {
+  "endTime": "2025-06-03 10:00",
+  "msPlayed": 120000,
+  "trackName": "Ep",
+  "artistName": "Show",
+  "podcastName": "Show"
+ },
+ {
+  "endTime": "2025-06-03 11:00",
+  "msPlayed": 35000,
+  "trackName": "Song",
+  "artistName": "Artist"
+ }
+]
