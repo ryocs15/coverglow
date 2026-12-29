@@ -2,9 +2,11 @@
 //! `version` counts what changed.
 
 mod covers;
+mod login;
 mod parse;
 mod session;
 
+pub use login::{Login, REDIRECT_URI, Settings};
 pub use parse::{Current, Device, Playlist, QueueItem, devices, playlists, queue};
 pub use session::{SCOPES, Session, WebError};
 
@@ -111,6 +113,7 @@ pub struct Web {
     cache: PathBuf,
     state: Mutex<State>,
     covers: covers::Covers,
+    logins: login::Logins,
     version: AtomicU64,
     wake: Arc<Wake>,
     /// Held while a like is sent, so that the last click is also the last to arrive.
@@ -134,6 +137,7 @@ impl Web {
             cache,
             state: Mutex::new(state),
             covers: covers::Covers::default(),
+            logins: login::Logins::default(),
             version: AtomicU64::new(0),
             wake: Arc::default(),
             liking: Mutex::new(()),

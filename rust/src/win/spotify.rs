@@ -62,6 +62,13 @@ fn shell_open(what: &str) -> bool {
     r.0 as isize > 32
 }
 
+/// Show a web page in the browser.
+pub fn open_url(url: &str) {
+    if url.starts_with("https://") {
+        shell_open(url);
+    }
+}
+
 /// Bring Spotify to the front and open a page in it (uri), or start it. web_url: opened in the
 /// browser if there is no Spotify.
 pub fn open_spotify(uri: Option<&str>, web_url: Option<&str>) {
