@@ -22,7 +22,7 @@ chrono = "0.4"
 hex = "0.4"
 indexmap = { version = "2", features = ["serde"] }
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha1 = "0.10"
 zip = { version = "2", default-features = false, features = ["deflate"] }
 windows = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography", "Win32_Globalization", "Win32_System_Memory"] }
