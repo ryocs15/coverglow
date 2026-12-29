@@ -185,7 +185,8 @@ impl<D: Desktop> App<D> {
     }
 
     pub(super) fn toast_event(&mut self, e: Event, now: f64) {
-        let Event::Press { x, .. } = e else { return };
+        // a fast second click counts as another one
+        let (Event::Press { x, .. } | Event::DoubleClick { x, .. }) = e else { return };
         if self.toast.target == 0 {
             return;
         }

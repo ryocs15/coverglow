@@ -213,6 +213,10 @@ impl<D: Desktop> App<D> {
                 self.close_menu();
                 return self.d.open_spotify(None, None);
             }
+            Action::AlarmTime => {
+                self.close_menu();
+                return self.open_alarm();
+            }
             Action::ShareLink => {
                 self.close_menu();
                 return self.share_link(now);
@@ -264,7 +268,7 @@ impl<D: Desktop> App<D> {
                 };
                 self.show_song_toast(&song, None, now);
             }
-            Action::AlarmTime | Action::Startup(_) => {}
+            Action::Startup(_) => {}
         }
         self.render(now);
         self.draw_menu(now);

@@ -1,5 +1,6 @@
 //! The widget's life: what happens each tick and on each mouse event, and when to draw.
 
+mod dialog;
 mod menu;
 mod toast;
 
@@ -12,7 +13,8 @@ use crate::lang::{Lang, default_lang, set_lang, t_in};
 use crate::media::Command;
 use crate::motion::{ColorFade, Level, Wave, next_alpha, play_radius, target_alpha};
 use crate::num::{py_round, py_round_to};
-use crate::palette::accent;
+use crate::dialog::alarm::AlarmDialog;
+use crate::palette::{Rgb as Color, accent};
 use crate::paths::AppPaths;
 use crate::picture::decode;
 use crate::player::{LastTrack, Player, TrackState, load_last, save_last};
@@ -39,6 +41,7 @@ pub enum Pane {
     Widget,
     Menu,
     Toast,
+    Dialog,
 }
 
 /// Everything the app asks of Windows and Spotify; made up in tests.
@@ -54,6 +57,10 @@ pub trait Desktop {
     /// A window that is invisible (alpha 0) at first and has the keyboard.
     fn open_menu(&mut self, size: (usize, usize));
     fn close_menu(&mut self);
+    /// A normal window in these colours (back, text); it appears with its first picture.
+    fn open_dialog(&mut self, title: &str, size: (usize, usize), colors: (Color, Color));
+    fn raise_dialog(&mut self);
+    fn close_dialog(&mut self);
     fn menu_has_focus(&self) -> bool;
     /// The mouse on the screen, and whether its left or right button is down.
     fn cursor(&self) -> (i32, i32);
@@ -194,6 +201,7 @@ pub struct App<D> {
     /// Mini mode's scrolling title, since when it scrolls, and how far it was drawn.
     scrolling: Option<(String, f64, i32)>,
     menu: Option<menu::Menu>,
+    dialog: Option<AlarmDialog>,
     /// Programs with sound when the menu's page about them was drawn.
     sounding: Vec<String>,
 
@@ -322,6 +330,7 @@ impl<D: Desktop> App<D> {
             move_to: None,
             scrolling: None,
             menu: None,
+            dialog: None,
             sounding: Vec::new(),
             last_tick: now,
             last_saved: 0.0,
@@ -851,6 +860,7 @@ impl<D: Desktop> App<D> {
             Pane::Widget => app.handle(e, now),
             Pane::Menu => app.menu_event(e, now),
             Pane::Toast => app.toast_event(e, now),
+            Pane::Dialog => app.dialog_event(e),
         });
     }
 
@@ -893,7 +903,7 @@ impl<D: Desktop> App<D> {
             Event::Wheel { x, y, up, ctrl } => self.wheel(x, y, up, ctrl, now),
             Event::DisplayChange if self.drag_window.is_none() => self.place(false),
             Event::Shortcut(s) => self.shortcut(s, now),
-            Event::DisplayChange | Event::Key(_) | Event::FocusLost => {}
+            Event::DisplayChange | Event::Key(_) | Event::FocusLost | Event::Paint => {}
             Event::Close => self.quitting = true,
         }
     }

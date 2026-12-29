@@ -2,6 +2,7 @@
 
 pub mod clipboard;
 pub mod desktop;
+pub mod dialog;
 pub mod hotkeys;
 pub mod host;
 pub mod spotify;

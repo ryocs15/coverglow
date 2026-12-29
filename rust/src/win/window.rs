@@ -14,16 +14,16 @@ use windows::Win32::Foundation::{
 use windows::Win32::Graphics::Gdi::{
     AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, ClientToScreen, CreateCompatibleDC,
     CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, GetDC, HBITMAP, HDC, ReleaseDC, ScreenToClient,
-    SelectObject,
+    SelectObject, ValidateRect,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_ESCAPE,
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_ESCAPE, GetKeyState, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, WA_INACTIVE,
-    HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowLongPtrW, WM_ACTIVATE, WM_HOTKEY, WM_KEYDOWN, WS_EX_TOPMOST, WS_EX_TRANSPARENT, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, HTCLIENT, IDC_ARROW,
+    HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowLongPtrW, WM_ACTIVATE, WM_HOTKEY, WM_KEYDOWN, WM_PAINT, LoadIconW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, HTCLIENT, IDC_ARROW,
     IDC_HAND, LoadCursorW, MA_NOACTIVATE, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
     PeekMessageW, QS_ALLINPUT, RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SetCursor, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
@@ -53,6 +53,8 @@ pub enum Event {
     FocusLost,
     /// Monitors, resolution or taskbar changed.
     DisplayChange,
+    /// A dialog has to be drawn again.
+    Paint,
     Close,
 }
 
@@ -60,6 +62,10 @@ pub enum Event {
 pub enum Key {
     Escape,
     Back,
+    Enter,
+    Space,
+    /// back: with Shift.
+    Tab { back: bool },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,7 +98,7 @@ fn mouse<T>(hwnd: HWND, f: impl FnOnce(&mut Mouse) -> T) -> T {
     MICE.with_borrow_mut(|mice| f(mice.entry(hwnd.0 as isize).or_default()))
 }
 
-unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+pub(super) unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let send = |e| EVENTS.with_borrow_mut(|q| q.push_back((hwnd, e)));
     let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
     let on_screen = || {
@@ -162,6 +168,16 @@ unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -
         }
         WM_KEYDOWN if wp.0 as u16 == VK_ESCAPE.0 => send(Event::Key(Key::Escape)),
         WM_KEYDOWN if wp.0 as u16 == VK_BACK.0 => send(Event::Key(Key::Back)),
+        WM_KEYDOWN if wp.0 as u16 == VK_RETURN.0 => send(Event::Key(Key::Enter)),
+        WM_KEYDOWN if wp.0 as u16 == VK_SPACE.0 => send(Event::Key(Key::Space)),
+        WM_KEYDOWN if wp.0 as u16 == VK_TAB.0 => {
+            let back = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
+            send(Event::Key(Key::Tab { back }));
+        }
+        WM_PAINT => {
+            let _ = unsafe { ValidateRect(Some(hwnd), None) };
+            send(Event::Paint);
+        }
         WM_HOTKEY => by_id(wp.0).into_iter().for_each(|s| send(Event::Shortcut(s))),
         WM_ACTIVATE if wp.0 as u16 as u32 == WA_INACTIVE => send(Event::FocusLost),
         WM_DISPLAYCHANGE | WM_SETTINGCHANGE => send(Event::DisplayChange),
@@ -207,6 +223,42 @@ pub fn next_event(until: Instant) -> Option<(HWND, Event)> {
     }
 }
 
+/// Make a window class, unless it exists. Its icon is the program's, if it has one.
+pub(super) fn register(class: &HSTRING, handle: Handler) -> Result<()> {
+    // SAFETY: every pointer is to a live local; Windows copies them.
+    unsafe {
+        let module = GetModuleHandleW(None)?;
+        let wanted = WNDCLASSEXW {
+            cbSize: size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
+            lpfnWndProc: Some(handle),
+            hInstance: module.into(),
+            hIcon: LoadIconW(Some(module.into()), PCWSTR(std::ptr::without_provenance(1))).unwrap_or_default(),
+            lpszClassName: PCWSTR(class.as_ptr()),
+            ..Default::default()
+        };
+        if RegisterClassExW(&wanted) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
+            return Err(Error::from_win32());
+        }
+    }
+    Ok(())
+}
+
+type Handler = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+
+/// A hand while the mouse is on something clickable, else the arrow.
+pub(super) fn set_cursor(hwnd: HWND, hand: bool) {
+    if mouse(hwnd, |m| std::mem::replace(&mut m.hand, hand)) != hand {
+        point_with(hand);
+    }
+}
+
+/// The window is gone: nothing more about it.
+pub(super) fn forget(hwnd: HWND) {
+    MICE.with_borrow_mut(|m| m.remove(&(hwnd.0 as isize)));
+    EVENTS.with_borrow_mut(|q| q.retain(|(h, _)| *h != hwnd));
+}
+
 pub struct LayeredWindow {
     hwnd: HWND,
     w: usize,
@@ -226,21 +278,10 @@ impl LayeredWindow {
     /// Off the screen until it is moved; not in the taskbar or Alt+Tab.
     pub fn new(class: &str, kind: Kind, w: usize, h: usize) -> Result<LayeredWindow> {
         let class = HSTRING::from(class);
+        register(&class, handle)?;
         // SAFETY: every pointer is to a live local; on an error Drop frees what exists so far
         // (its calls ignore empty handles).
         unsafe {
-            let module = GetModuleHandleW(None)?;
-            let wanted = WNDCLASSEXW {
-                cbSize: size_of::<WNDCLASSEXW>() as u32,
-                style: CS_DBLCLKS,
-                lpfnWndProc: Some(handle),
-                hInstance: module.into(),
-                lpszClassName: PCWSTR(class.as_ptr()),
-                ..Default::default()
-            };
-            if RegisterClassExW(&wanted) == 0 && GetLastError() != ERROR_CLASS_ALREADY_EXISTS {
-                return Err(Error::from_win32());
-            }
             let special = match kind {
                 Kind::Desktop => WS_EX_NOACTIVATE,
                 Kind::Popup => WS_EX_TOPMOST,
@@ -330,9 +371,7 @@ impl LayeredWindow {
 
     /// A hand while the mouse is on something clickable, else the arrow.
     pub fn set_cursor(&self, hand: bool) {
-        if mouse(self.hwnd, |m| std::mem::replace(&mut m.hand, hand)) != hand {
-            point_with(hand);
-        }
+        set_cursor(self.hwnd, hand);
     }
 
     fn bytes(&mut self) -> &mut [u8] {
@@ -428,8 +467,6 @@ impl Drop for LayeredWindow {
             ReleaseDC(None, self.screen);
             let _ = DestroyWindow(self.hwnd);
         }
-        let own = self.hwnd;
-        MICE.with_borrow_mut(|m| m.remove(&(own.0 as isize)));
-        EVENTS.with_borrow_mut(|q| q.retain(|(hwnd, _)| *hwnd != own));
+        forget(self.hwnd);
     }
 }

@@ -468,7 +468,7 @@ impl Panel {
                 right = 34.0;
             }
             Tail::Switch(ticked) => {
-                self.switch(p, PW - 54.0, middle, ticked, !on);
+                switch(&mut self.painter, &mut p.img, p.pal, self.s, (PW - 54.0, middle), ticked, !on);
                 right = 64.0;
             }
             Tail::Check(ticked) => {
@@ -494,27 +494,6 @@ impl Panel {
         self.fonts.label.draw(&mut p.img, left * s, middle * s, &label, opaque(ink), Anchor::LM);
         if let Some(action) = action {
             self.add_hit((i, 0), [6.0, y, PW - 6.0, y + h], action.clone());
-        }
-    }
-
-    fn switch(&mut self, p: &mut Canvas, x: f64, cy: f64, on: bool, disabled: bool) {
-        let (w, h) = (40.0, 24.0);
-        let frame = self.rect(x, cy - h / 2.0, x + w, cy + h / 2.0, h / 2.0);
-        let knob = if on { x + w - h / 2.0 } else { x + h / 2.0 };
-        let grey = p.pal["outline"];
-        if self.painter.style.ui == Ui::Neu {
-            self.painter.rr(&mut p.img, frame, p.pal["surface_high"], 255);
-            self.painter.neu_inset(&mut p.img, frame);
-            let color = if disabled { grey } else { p.pal[if on { "primary" } else { "on_surface_variant" }] };
-            self.painter.fill(&mut p.img, self.circle(knob, cy, 8.0), color, 255);
-        } else if on {
-            self.painter.rr(&mut p.img, frame, if disabled { grey } else { p.pal["primary"] }, 255);
-            self.painter.rr(&mut p.img, self.circle(knob, cy, 9.0), p.pal["on_primary"], 255);
-        } else {
-            self.painter.rr(&mut p.img, frame, grey, if disabled { 90 } else { 200 });
-            let inner = self.rect(x + 2.0, cy - h / 2.0 + 2.0, x + w - 2.0, cy + h / 2.0 - 2.0, h / 2.0 - 2.0);
-            self.painter.rr(&mut p.img, inner, p.pal["surface_highest"], 255);
-            self.painter.rr(&mut p.img, self.circle(knob, cy, 6.0), grey, 255);
         }
     }
 
@@ -632,3 +611,27 @@ impl Panel {
         }
     }
 }
+
+/// A switch with its left end at x and its middle at cy, both in logical pixels.
+pub fn switch(p: &mut Painter, img: &mut Rgba, pal: &Palette, s: f64, (x, cy): (f64, f64), on: bool, disabled: bool) {
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64, r: f64| Shape::rect(x0 * s, y0 * s, x1 * s, y1 * s, r * s);
+        let circle = |cx: f64, r: f64| Shape::circle((cx - r) * s, (cy - r) * s, (cx + r) * s, (cy + r) * s);
+        let (w, h) = (40.0, 24.0);
+        let frame = rect(x, cy - h / 2.0, x + w, cy + h / 2.0, h / 2.0);
+        let knob = if on { x + w - h / 2.0 } else { x + h / 2.0 };
+        let grey = pal["outline"];
+        if p.style.ui == Ui::Neu {
+            p.rr(img, frame, pal["surface_high"], 255);
+            p.neu_inset(img, frame);
+            let color = if disabled { grey } else { pal[if on { "primary" } else { "on_surface_variant" }] };
+            p.fill(img, circle(knob, 8.0), color, 255);
+        } else if on {
+            p.rr(img, frame, if disabled { grey } else { pal["primary"] }, 255);
+            p.rr(img, circle(knob, 9.0), pal["on_primary"], 255);
+        } else {
+            p.rr(img, frame, grey, if disabled { 90 } else { 200 });
+            let inner = rect(x + 2.0, cy - h / 2.0 + 2.0, x + w - 2.0, cy + h / 2.0 - 2.0, h / 2.0 - 2.0);
+            p.rr(img, inner, pal["surface_highest"], 255);
+            p.rr(img, circle(knob, 6.0), grey, 255);
+        }
+    }

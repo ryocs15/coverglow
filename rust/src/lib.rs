@@ -12,6 +12,7 @@ pub mod palette;
 pub mod lyrics;
 pub mod stats;
 pub mod import;
+pub mod dialog;
 pub mod draw;
 pub mod widget;
 pub mod player;

@@ -46,6 +46,8 @@ fn the_app_starts_draws_and_quits() {
         cfg.set("ui", json!(ui));
         cfg.set("lang", json!("en"));
         cfg.set("bg", json!("glass"));
+        cfg.set("hotkeys", json!(false)); // they belong to the user's own copy
+        cfg.set("duck", json!(false));
         let source = Song(commands.clone());
         let host = Host::new(Media::start(move || Box::new(source)), dpi).unwrap();
         let mut app = App::new(paths.clone(), cfg, host, dpi, monotonic());
@@ -60,9 +62,27 @@ fn the_app_starts_draws_and_quits() {
             };
             app.event(Pane::Menu, Event::Release { x, y }, monotonic());
             pass(&mut app, 110);
+            if let Some((x, y)) = app.menu_row("Preview notification") {
+                app.event(Pane::Menu, Event::Release { x, y }, monotonic());
+                pass(&mut app, 200);
+            }
             app.event(Pane::Menu, Event::Key(Key::Back), monotonic());
             pass(&mut app, 110);
         }
+        // the alarm's window, by the menu as a user opens it
+        app.event(Pane::Widget, Event::RightClick { screen: (300, 200) }, monotonic());
+        pass(&mut app, 150);
+        for row in ["Alarm", "Set time…  (08:00)"] {
+            if let Some((x, y)) = app.menu_row(row) {
+                app.event(Pane::Menu, Event::Release { x, y }, monotonic());
+                pass(&mut app, 110);
+            }
+        }
+        if app.dialog().is_some() {
+            pass(&mut app, 100);
+            app.event(Pane::Dialog, Event::Key(Key::Escape), monotonic());
+        }
+        assert!(app.dialog().is_none());
         app.quit(monotonic());
         assert!(app.host().drawn_something(), "{ui}");
         assert!(sent.try_recv().is_err(), "nothing was clicked");

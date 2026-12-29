@@ -1,6 +1,7 @@
 //! One test: windows belong to the thread that made them, and handle counts are the program's.
 
 use coverglow::draw::image::{Image, Rgba};
+use coverglow::win::dialog::DialogWindow;
 use coverglow::win::hotkeys::{Shortcut, register, unregister};
 use coverglow::win::window::{Event, Key, Kind, LayeredWindow, next_event};
 use std::time::{Duration, Instant};
@@ -152,6 +153,21 @@ fn the_window_works() {
         assert_eq!(through(), on);
     }
     drop(toast);
+
+    // a normal window: its inside has the size asked for, and it asks to be drawn again
+    let mut dialog = DialogWindow::new("Test", (320, 200), ([20, 30, 40], [255; 3])).unwrap();
+    dialog.show(&Rgba::new(320, 200, [20, 30, 40, 255]));
+    let mut inner = windows::Win32::Foundation::RECT::default();
+    // SAFETY: our own window.
+    unsafe { GetClientRect(dialog.hwnd(), &mut inner) }.unwrap();
+    assert_eq!((inner.right, inner.bottom), (320, 200));
+    events(Duration::from_millis(50));
+    // SAFETY: as above.
+    let _ = unsafe { windows::Win32::Graphics::Gdi::InvalidateRect(Some(dialog.hwnd()), None, false) };
+    let end = Instant::now() + Duration::from_millis(300);
+    let asks = std::iter::from_fn(|| next_event(end)).filter(|e| *e == (dialog.hwnd(), Event::Paint)).count();
+    assert_eq!(asks, 1);
+    drop(dialog);
 
     // waiting ends on time
     let start = Instant::now();

@@ -2,11 +2,13 @@
 
 use super::desktop::{self, Monitor, Rect, Wallpaper};
 use super::{clipboard, hotkeys, spotify};
+use super::dialog::DialogWindow;
 use super::window::{Kind, LayeredWindow, next_event};
 use crate::app::{App, Desktop, Pane, window_size};
 use crate::draw::image::{Rgb, Rgba};
 use crate::log::{log, monotonic};
 use crate::media::{Command, Media};
+use crate::palette::Rgb as Color;
 use crate::picture::write_png;
 use crate::player::TrackState;
 use crate::sound::Clock;
@@ -21,6 +23,7 @@ pub struct Host {
     menu: Option<LayeredWindow>,
     /// Made with the first toast, then kept.
     toast: Option<LayeredWindow>,
+    dialog: Option<DialogWindow>,
     media: Media,
     volume: AppVolume<CoreAudio>,
     wallpaper: Wallpaper,
@@ -30,7 +33,7 @@ impl Host {
     pub fn new(media: Media, dpi: f64) -> Result<Host> {
         let (w, h) = window_size(dpi);
         let window = LayeredWindow::new("Coverglow", Kind::Desktop, w, h)?;
-        Ok(Host { window, menu: None, toast: None, media, volume: AppVolume::new(CoreAudio), wallpaper: Wallpaper::default() })
+        Ok(Host { window, menu: None, toast: None, dialog: None, media, volume: AppVolume::new(CoreAudio), wallpaper: Wallpaper::default() })
     }
 }
 
@@ -52,13 +55,15 @@ impl Host {
             Pane::Widget => Some(&mut self.window),
             Pane::Menu => self.menu.as_mut(),
             Pane::Toast => self.toast.as_mut(),
+            Pane::Dialog => None, // not a layered one
         }
     }
 
     fn windows(&self) -> impl Iterator<Item = (Pane, HWND)> {
         let others = [(Pane::Menu, &self.menu), (Pane::Toast, &self.toast)];
         let others = others.into_iter().filter_map(|(pane, w)| Some((pane, w.as_ref()?.hwnd())));
-        [(Pane::Widget, self.window.hwnd())].into_iter().chain(others)
+        let dialog = self.dialog.as_ref().map(|w| (Pane::Dialog, w.hwnd()));
+        [(Pane::Widget, self.window.hwnd())].into_iter().chain(others).chain(dialog)
     }
 
     fn own(&self) -> Vec<HWND> {
@@ -105,7 +110,9 @@ impl Desktop for Host {
             self.toast = LayeredWindow::new("CoverglowToast", Kind::Overlay, img.w, img.h).ok();
             self.set_alpha(pane, 0); // it fades in
         }
-        if let Some(w) = self.pane(pane) {
+        if let (Pane::Dialog, Some(w)) = (pane, &mut self.dialog) {
+            w.show(img);
+        } else if let Some(w) = self.pane(pane) {
             w.show(img, rows, move_to);
         }
     }
@@ -134,7 +141,9 @@ impl Desktop for Host {
     }
 
     fn set_cursor(&mut self, pane: Pane, hand: bool) {
-        if let Some(w) = self.pane(pane) {
+        if let (Pane::Dialog, Some(w)) = (pane, &self.dialog) {
+            w.set_cursor(hand);
+        } else if let Some(w) = self.pane(pane) {
             w.set_cursor(hand);
         }
     }
@@ -230,6 +239,21 @@ impl Desktop for Host {
 
     fn close_menu(&mut self) {
         self.menu = None;
+    }
+
+    fn open_dialog(&mut self, title: &str, size: (usize, usize), colors: (Color, Color)) {
+        let window = DialogWindow::new(title, size, colors);
+        self.dialog = window.map_err(|e| log(&format!("could not open a window: {e:?}"))).ok();
+    }
+
+    fn raise_dialog(&mut self) {
+        if let Some(w) = &self.dialog {
+            w.focus();
+        }
+    }
+
+    fn close_dialog(&mut self) {
+        self.dialog = None;
     }
 
     fn menu_has_focus(&self) -> bool {
