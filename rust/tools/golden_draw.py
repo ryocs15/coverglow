@@ -586,6 +586,72 @@ def transition(px):
     return out
 
 
+@part
+def glass(px):
+    """The blurred wallpaper behind the widget, for a stretched and a filling wallpaper."""
+    from types import SimpleNamespace
+    rnd, out = random.Random(11), []
+    path = os.path.join(TMP, "wallpaper.png")
+    real = s.winreg, s.monitor_info
+    for size in ((800, 600), (1280, 400), (300, 900)):
+        img = abstract_cover(rnd, 300, 0).resize(size)
+        img.save(path)
+        at = px.add(img)
+        for mon in ((0, 0, 1920, 1080), (-1080, 200, 0, 2120)):
+            for style in ("10", "2"):
+                class Key:
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *a):
+                        return False
+                s.winreg = SimpleNamespace(OpenKey=lambda *a: Key(), HKEY_CURRENT_USER=0, QueryValueEx=lambda k, n: (style, 1))
+                rect = SimpleNamespace(left=mon[0], top=mon[1], right=mon[2], bottom=mon[3])
+                s.monitor_info = lambda h: SimpleNamespace(rcMonitor=rect)
+                x, y, w, h = mon[0] + 333, mon[1] + 77, 230, 170
+                a = SimpleNamespace(_glass={}, _win_pos=lambda: (x, y), hwnd=0, WMAX=w, HMAX=h, _wallpaper_file=lambda: (path, 1))
+                got = s.App._glass_bg(a)
+                out.append({"src": at, "monitor": mon, "stretch": style == "2", "area": [x, y, x + w, y + h], "out": px.add(got)})
+    s.winreg, s.monitor_info = real
+    return out
+
+
+@part
+def picture(px):
+    """Picture files as covers come, and what Pillow reads from them."""
+    rnd, out = random.Random(12), []
+    base = abstract_cover(rnd, 160, 3)
+    wide = abstract_cover(rnd, 200, 0).resize((203, 77))
+    clear = base.convert("RGBA")
+    clear.putalpha(Image.linear_gradient("L").resize(clear.size))
+    for name, img, args in (("jpeg 95", base, {"format": "JPEG", "quality": 95, "subsampling": 0}),
+                            ("jpeg 75", wide, {"format": "JPEG", "quality": 75}),
+                            ("jpeg progressive", base, {"format": "JPEG", "quality": 85, "progressive": True}),
+                            ("jpeg grey", base.convert("L"), {"format": "JPEG", "quality": 90}),
+                            ("png", wide, {"format": "PNG"}), ("png alpha", clear, {"format": "PNG"}),
+                            ("png grey", wide.convert("L"), {"format": "PNG"}),
+                            ("png palette", wide.quantize(40), {"format": "PNG"}), ("bmp", wide, {"format": "BMP"})):
+        path = os.path.join(TMP, "picture")
+        img.save(path, **args)
+        with open(path, "rb") as f:
+            data = f.read()
+        out.append({"name": name, "file": px.add(data, (len(data), 1), 1), "out": px.add(Image.open(path).convert("RGB"))})
+    return out
+
+
+@part
+def links(px):
+    """Search links for titles with every kind of character."""
+    from types import SimpleNamespace
+    out, seen, real = [], [], s.open_spotify
+    s.open_spotify = lambda uri=None, web=None: seen.append((uri, web))
+    for q in ("Golden Hour Drive The Paper Moons", "AC/DC", "50% & more?", "夜明けのうた", "Şebnem Ferah ~_.-", "a+b=c #1 'x'"):
+        s.App._spotify_search(q)
+        out.append([q, *seen.pop()])
+    s.open_spotify = real
+    return out
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["sheet"]:
         sheet(sys.argv[2])

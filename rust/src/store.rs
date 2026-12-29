@@ -29,6 +29,11 @@ fn unread() -> MutexGuard<'static, HashSet<PathBuf>> {
     UNREAD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Does the file exist but couldn't be read?
+pub fn is_unread(path: &Path) -> bool {
+    unread().contains(path)
+}
+
 fn name(path: &Path) -> String {
     path.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }

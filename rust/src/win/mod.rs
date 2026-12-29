@@ -1,5 +1,9 @@
 //! Talking to Windows.
 
+pub mod desktop;
+pub mod spotify;
+pub mod startup;
+
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Com::{COINIT, CoInitializeEx};
 use windows::Win32::System::Threading::{
