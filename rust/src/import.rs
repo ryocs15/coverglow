@@ -132,7 +132,8 @@ fn records(paths: &[PathBuf]) -> io::Result<Vec<Value>> {
         let mut zip = zip::ZipArchive::new(fs::File::open(path)?).map_err(invalid)?;
         for i in 0..zip.len() {
             let mut member = zip.by_index(i).map_err(invalid)?;
-            let base = member.name().rsplit(['/', '\\']).next().unwrap_or("");
+            let Ok(name) = member.name() else { continue }; // not a file of Spotify's
+            let base = name.rsplit(['/', '\\']).next().unwrap_or("");
             let history = ["Streaming_History_Audio", "StreamingHistory", "endsong"];
             if base.ends_with(".json") && history.iter().any(|h| base.starts_with(h)) {
                 let mut bytes = Vec::new();

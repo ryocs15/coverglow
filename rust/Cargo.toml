@@ -26,7 +26,7 @@ serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha1 = "0.10"
 sha2 = "0.10"
 unicode-normalization = "0.1"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
 windows = { version = "0.61", features = [
     "Foundation",
     "Media",
