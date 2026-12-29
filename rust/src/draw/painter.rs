@@ -184,7 +184,8 @@ impl Painter {
         }
     }
 
-    fn fill(&mut self, img: &mut Rgba, s: Shape, color: Color, alpha: u8) {
+    /// A filled shape just as it is given, whatever the design.
+    pub fn fill(&mut self, img: &mut Rgba, s: Shape, color: Color, alpha: u8) {
         if s.width() < 0.5 || s.height() < 0.5 {
             return;
         }

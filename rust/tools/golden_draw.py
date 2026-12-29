@@ -712,6 +712,123 @@ def mini(px):
     return out
 
 
+# rows whose features come in later stages (or, "Start with Windows", not in dev builds): greyed out
+MENU_LATER = ("p_dev", "a_hist", "p_acc", "t_list", "s_rows", "t_mem", "t_start")
+
+
+@part
+def menu(px):
+    """Every page of the right-click menu."""
+    from types import SimpleNamespace
+    s.APP_VERSION = "2.0.0"
+    rnd, app, out, clock = random.Random(14), WidgetApp(), [], s.time.monotonic
+    a, pages = app.a, ("main", "look", "widget", "notif", "keys", "duck", "sleep", "alarm", "lang", "share")
+    a._startup_on = lambda: False
+    a._duck_choices = lambda: ["discord.exe", "game.exe", "zoom.exe"]
+    work_area = s.MenuPanel._work_area
+    real_items, behind = s.MenuPanel.items, {}
+    base = {"mode": "desktop", "opacity": 100, "wave": True, "locked": False, "hover_opaque": True, "idle_opacity": 60,
+            "hotkeys": False, "notify": True, "toast_pos": "br", "toast_secs": 3.5, "toast_open": True, "fps": 60,
+            "memory": True, "react": True, "duck": False, "osd": True, "duck_apps": ["discord.exe"], "duck_level": 30,
+            "alarm": {"on": False, "time": "08:00"}, "show_queue": False, "queue_rows": 3, "startup": False}
+    other = {"mode": "top", "opacity": 80, "wave": False, "locked": True, "hover_opaque": False, "idle_opacity": 30,
+             "hotkeys": True, "notify": False, "toast_pos": "tl", "toast_secs": 10, "toast_open": False, "fps": 30,
+             "react": False, "duck": True, "osd": False, "duck_apps": ["zoom.exe", "game.exe"], "duck_level": 50,
+             "alarm": {"on": True, "time": "06:45"}}
+
+    def items(self):
+        rows = real_items(self)
+        for r in rows:
+            if r.get("id") in MENU_LATER:
+                r["disabled"] = True
+        return rows
+    s.MenuPanel.items = items
+
+    def add(page, look=None, cfg=None, hover=None, scroll=0.0, mini=False, sleep=None, choice=0, slide=None,
+            at=(500, 200), area=(0, 0, 1920, 1040), before=()):
+        look = LOOK | (look or {}) | {"mini": mini}
+        dpi = look.get("dpi", 1)
+        look = dict(look, scale=round(0.85 * dpi, 4))
+        settings = base | (cfg or {})
+        app.set(look, VIEW | {"sleep": sleep}, STRIP, None, wallpaper(rnd, 40, 40).resize((700, 500)))
+        a.cfg.update(settings, scale=0.85)
+        a.dpi, a.WMAX, a.HMAX = dpi, 700, 500
+        a.web.connected = False
+        a.sleep_end, a.sleep_choice, a.pal_to = 1.0 if sleep else None, choice, a.pal
+        a._render_mini() if mini else a._render_base(True, [], None)   # sets the card's STYLE flags
+        m = object.__new__(s.MenuPanel)
+        m._jobs, m.app, m.S, m._closing, m._ifonts = set(), a, dpi, False, {}
+        m._font_spec = {k: (n, p, n == "seguisb.ttf") for k, (n, p) in {
+            "label": ("segoeui.ttf", 13), "value": ("segoeui.ttf", 12), "head": ("seguisb.ttf", 11), "title": ("seguisb.ttf", 15),
+            "seg": ("segoeui.ttf", 12), "segb": ("seguisb.ttf", 12), "tiny": ("segoeui.ttf", 10)}.items()}
+        m.F = {k: s.TextFont(n, p, dpi, bold=b) for k, (n, p, b) in m._font_spec.items()}
+        m.pages = ["main"] if page == "main" else ["main", page]
+        m.scroll, m.hover, m.hits, m.devices, m.anchor = 0.0, None, [], None, at
+        wa = SimpleNamespace(left=area[0], top=area[1], right=area[2], bottom=area[3])
+        s.MenuPanel._work_area = staticmethod(lambda x, y: wa)
+        m.max_h = (wa.bottom - wa.top) / dpi - 2 * m.M - 8
+        m.WM, m.HM = round((m.PW + 2 * m.M) * dpi), round((m.max_h + 2 * m.M) * dpi) + 2
+        shown = []
+        m.surface = SimpleNamespace(full=lambda img, h=None, pos=None: shown.append((img, pos)))
+        m._after = lambda ms, fn: 1
+        size = (m.WM, m.HM)
+        if look["bg"] == "glass" and size not in behind:
+            img = wallpaper(rnd, *size)
+            behind[size] = img, px.add(img)
+        a._glass_at = lambda x, y, w, h: behind[size][0]
+        now = 1000.0
+        s.time.monotonic = lambda: now
+        first = True
+        for earlier in before:   # pages shown before this one: they decide where it opens
+            m.pages = ["main", earlier] if earlier != "main" else ["main"]
+            m.render(place=first)
+            first = False
+        m.pages = ["main"] if page == "main" else ["main", page]
+        if slide:   # another choice was made `slide` seconds ago
+            m.render(place=first)
+            first = False
+            key, value, now0 = slide
+            a.cfg[key] = settings[key] = value
+            m.render()
+            now += now0
+        m.scroll, m.hover = scroll, hover
+        m.render(place=first)
+        img, pos = shown[-1]
+        rows = [[it["t"], it.get("label", ""), it.get("value") if isinstance(it.get("value"), str) and it["t"] in ("nav", "action", "info", "radio")
+                 else "", it.get("on"), bool(it.get("disabled"))] for it in m.items()]
+        h = round((m.vh + 2 * m.M) * dpi)
+        out.append({"page": page, "look": look, "dpi": dpi, "cfg": {k: v for k, v in dict(a.cfg).items() if k in base or k in
+                    ("ui", "theme", "accent", "bg", "scale")}, "seed": a.seed, "hover": hover, "scroll": scroll, "mini": mini, "sleep": sleep,
+                    "choice": choice, "at": at, "area": area, "before": before, "slide": slide, "first": base | (cfg or {}),
+                    "behind": behind[size][1] if look["bg"] == "glass" else None, "rows": rows, "pos": pos, "vh": m.vh,
+                    "hits": [h_[:5] for h_ in m.hits], "out": px.add(img.crop((0, 0, m.WM, h)))})
+    for ui in ("material", "shadcn", "neu"):
+        for light in (False, True):
+            for page in pages:
+                add(page, {"ui": ui, "light": light}, other if light else None, sleep=25 if light else None, choice=30 if light else 0)
+            for page in ("main", "look"):
+                add(page, {"ui": ui, "light": light, "bg": "glass"})
+            add("look", {"ui": ui, "light": light, "bg": "clear", "dpi": 1.5}, {"opacity": 70})
+            add("notif", {"ui": ui, "light": light, "bg": "glass", "dpi": 1.25}, other)
+        for page, hover in (("main", "q_mini"), ("main", "p_look"), ("main", "a_close"), ("main", "p_dev"), ("look", "back"), ("look", "s_theme:2"),
+                            ("look", "s_theme:0"), ("look", "s_acc:3"), ("widget", "t_wave"), ("sleep", "r_sl45"), ("look", "s_idle:1")):
+            add(page, {"ui": ui}, {"hover_opaque": False} if hover == "s_idle:1" else None, hover)
+        for t in (0.0, 0.05, 0.2, 0.35, 0.5):
+            add("look", {"ui": ui}, {"idle_opacity": 80}, slide=("idle_opacity", 30, t))
+        add("look", {"ui": ui}, scroll=130.0, area=(0, 0, 1000, 480), at=(300, 100))
+    add("main", {"accent": "blue"}, mini=True)
+    for page in pages:
+        add(page, {"lang": "tr", "accent": "purple"}, other, sleep=7, choice=15)
+    # corners, another monitor, pages of other heights after the first
+    for at, area in (((1900, 1030), (0, 0, 1920, 1040)), ((3, 1030), (0, 0, 1920, 1040)), ((-1900, 5), (-1920, 0, 0, 1040)),
+                     ((-10, 900), (-1920, -200, 0, 880)), ((700, 700), (0, 40, 1920, 1080))):
+        for before in ((), ("main",), ("main", "look"), ("look",)):
+            add("lang" if before else "main", at=at, area=area, before=before)
+    s.MenuPanel.items, s.MenuPanel._work_area, s.time.monotonic = real_items, work_area, clock
+    a.root.destroy()
+    return out
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["sheet"]:
         sheet(sys.argv[2])

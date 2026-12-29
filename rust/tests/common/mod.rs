@@ -41,7 +41,10 @@ impl Fixture {
 
     /// How a drawn image differs from the one a case points to; None if they are equal.
     pub fn diff<const N: usize>(&self, got: &Image<N>, want: &Value) -> Option<String> {
-        let want: Image<N> = self.image(want);
+        self.diff_images(got, &self.image(want))
+    }
+
+    pub fn diff_images<const N: usize>(&self, got: &Image<N>, want: &Image<N>) -> Option<String> {
         if (got.w, got.h) != (want.w, want.h) {
             return Some(format!("size {}x{} instead of {}x{}", got.w, got.h, want.w, want.h));
         }

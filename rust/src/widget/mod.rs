@@ -1,6 +1,7 @@
 //! The widget's picture. Everything is laid out in logical pixels (380 wide) and drawn at `scale`
 //! physical pixels each.
 
+pub(crate) mod card;
 mod mini;
 mod normal;
 

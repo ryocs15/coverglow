@@ -1,5 +1,6 @@
 //! The normal (not mini) widget: card, cover, texts, buttons and the progress strip.
 
+use super::card::{Card, thin};
 use super::*;
 use crate::draw::image::Mask;
 use crate::draw::scale::{Filter, resize};
@@ -66,89 +67,14 @@ impl Widget {
         font.draw(img, x, y, icon, color);
     }
 
-    // ---- card
-
-    /// Card background in the chosen style.
     pub(super) fn card(&mut self, img: &mut Rgba, s: Shape) {
-        self.painter.style.see = self.look.background != Background::Solid;
-        if self.look.ui == Ui::Neu {
-            return self.neu_card(img, s);
-        }
-        let surface = self.pal["surface"];
-        match self.look.background {
-            Background::Clear => {
-                self.painter.rr(img, s, surface, 150);
-                self.card_border(img, s);
-            }
-            Background::Glass if self.glass.is_some() => {
-                let (x, y, w, h) = s.pixels();
-                let behind = self.behind(x, y, w, h);
-                let tone = Rgb::new(behind.w, behind.h, surface);
-                let mut layer = behind.blend(&tone, if self.look.light { 0.5 } else { 0.58 }).to_rgba();
-                layer.set_alpha(&self.painter.shape_mask(layer.w, layer.h, s.moved(-x as f64, -y as f64)));
-                img.composite(&layer, x, y);
-                self.card_border(img, s);
-            }
-            _ if self.look.ui == Ui::Shadcn => {
-                // 1 px border + flat fill
-                self.painter.rr(img, s, self.pal["border"], 255);
-                self.painter.rr(img, s.inset(self.thin()), surface, 255);
-            }
-            _ => self.painter.rr(img, s, surface, 255),
-        }
+        let card = Card { look: &self.look, pal: &self.pal, behind: self.glass.as_ref() };
+        card.draw(&mut self.painter, img, s);
     }
 
     /// One logical pixel, but at least one physical.
     fn thin(&self) -> f64 {
-        py_round(self.look.scale).max(1.0)
-    }
-
-    fn behind(&self, x: i32, y: i32, w: i32, h: i32) -> Rgb {
-        self.glass.as_ref().map_or_else(|| Rgb::new(0, 0, [0; 3]), |g| g.crop(x, y, x + w, y + h))
-    }
-
-    /// Neumorphic card: flat RYOCS background. Glass: the wallpaper in the theme's glass tone plus
-    /// the RYOCS glass sheen (light only, as in RYOCS); translucent: see-through.
-    fn neu_card(&mut self, img: &mut Rgba, s: Shape) {
-        let (surface, background) = (self.pal["surface"], self.look.background);
-        let style = &mut self.painter.style;
-        (style.glass, style.clear, style.surf) = (false, background == Background::Clear, surface);
-        let (x, y, w, h) = s.pixels();
-        let mut layer = Rgba::new(w as usize, h as usize, opaque(surface));
-        if background == Background::Glass && self.glass.is_some() {
-            let behind = self.behind(x, y, w, h).to_rgba();
-            if self.look.light {
-                // RYOCS glass: --bg is the glass tone with 30% white
-                let tone = mix(self.pal["cz"], WHITE, 0.3);
-                layer = behind.blend(&Rgba::new(behind.w, behind.h, opaque(tone)), 0.45);
-                self.painter.style.glass = true;
-            } else {
-                layer = behind.blend(&layer, 0.58);
-                self.painter.style.clear = true; // dark glass: see-through buttons, no sheen
-            }
-        }
-        let mask = self.painter.shape_mask(layer.w, layer.h, s.moved(-x as f64, -y as f64));
-        if background == Background::Clear {
-            layer.set_alpha(&mask.fade(150));
-        } else {
-            layer.set_alpha(&mask);
-        }
-        img.composite(&layer, x, y);
-        if self.painter.style.glass {
-            self.painter.neu_glass(img, s);
-        }
-    }
-
-    /// In shadcn, glass / translucent cards get a thin border too (outline only).
-    fn card_border(&mut self, img: &mut Rgba, s: Shape) {
-        if self.look.ui != Ui::Shadcn {
-            return;
-        }
-        let (x, y, w, h) = s.pixels();
-        let local = Shape { r: s.r.min(self.painter.style.r), ..s.moved(-x as f64, -y as f64) };
-        let outer = self.painter.shape_mask(w as usize, h as usize, local);
-        let inner = self.painter.shape_mask(w as usize, h as usize, local.inset(self.thin()));
-        img.composite(&Rgba::solid(self.pal["border"], &outer.subtract(&inner)), x, y);
+        thin(&self.look)
     }
 
     // ---- cover and texts

@@ -22,3 +22,4 @@ pub mod win;
 pub mod picture;
 pub mod seed_dev;
 pub mod app;
+pub mod menu;
