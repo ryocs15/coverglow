@@ -129,9 +129,11 @@ The user chose approach 1.
    timing, update picking, time formatting, palette maths).
 2. Drawing and text engine + parity tool; static renders of the normal widget match.
 3. Layered window, input, tick loop, media (GSMTC), volume: a working widget showing the real song.
-4. Mini mode, tabs, lyrics, stats, Spotify Web API (login, queue, likes, playlists, offline cache).
-5. Menu, toast, hotkeys, alarm, sleep timer, ducking, share card.
-6. Dialogs, recap, history, import.
+4. The menu with all its pages, mini mode, toast, hotkeys, alarm, sleep timer, ducking, share card
+   (moved ahead on 2026-12-29: the user asked for the menu after trying stage 3).
+5. Spotify Web API (login, queue, likes, playlists, offline cache), the list card with its tabs, lyrics,
+   stats, transfer to a device.
+6. Dialogs with text or tables: search, history, song details, connect, recap, import.
 7. Updater, installer (`Coverglow.iss` points at the Rust exe), smoke test, release 2.0.0 with the
    user's approval.
 
