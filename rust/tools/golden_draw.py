@@ -1208,6 +1208,46 @@ def stats_card(px):
     return out
 
 
+@part
+def dialog_parts(px):
+    """The windows' buttons and text field, as drawn before Tk shows them."""
+    from types import SimpleNamespace
+    from PIL import ImageTk
+    rnd, app, out = random.Random(21), WidgetApp(), []
+    cover, drawn, real = abstract_cover(rnd, 300, 4), [], ImageTk.PhotoImage
+
+    def record(img):
+        drawn.append(img)
+        return real(img)
+    ImageTk.PhotoImage = record
+    for ui in ("material", "shadcn", "neu"):
+        for light in (False, True):
+            for scale in (1, 1.5):
+                look = LOOK | {"ui": ui, "light": light, "scale": scale}
+                app.set(look, VIEW, STRIP, cover, None)
+                a = app.a
+                P = a.pal_to
+                d = object.__new__(s._Dialog)
+                d.app, d.P = SimpleNamespace(dpi=scale), P
+                d.Pbg = P["surface"] if ui == "shadcn" else P["surface_high"]
+                d.bg, d.fg, d.ff, d.ffb = s._hx(d.Pbg), s._hx(P["on_surface"]), "Segoe UI", "Segoe UI"
+                case = {"look": look, "seed": a.seed, "buttons": [], "fields": []}
+                for kind in ("filled", "tonal", "text"):
+                    for small in (False, True):
+                        for text in ("Connect", "＋ Sıraya ekle"):
+                            drawn.clear()
+                            s.PillButton(d, a.root, text, None, kind=kind, small=small)
+                            case["buttons"].append({"kind": kind, "small": small, "text": text, "out": [px.add(i) for i in drawn]})
+                for width in (470, 480):
+                    drawn.clear()
+                    d.entry_box(a.root, width)
+                    case["fields"].append({"width": width, "out": [px.add(i) for i in drawn]})
+                out.append(case)
+    ImageTk.PhotoImage = real
+    a.root.destroy()
+    return out
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] in (["sheet"], ["lists"]):
         {"sheet": sheet, "lists": lists}[sys.argv[1]](sys.argv[2])

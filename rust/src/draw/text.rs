@@ -30,6 +30,11 @@ const GEIST_SEMIBOLD: &[u8] = include_bytes!("../../../fonts/Geist-SemiBold.ttf"
 const POPPINS_LIGHT: &[u8] = include_bytes!("../../../fonts/Poppins-Light.ttf");
 const POPPINS_MEDIUM: &[u8] = include_bytes!("../../../fonts/Poppins-Medium.ttf");
 
+/// The ones Windows doesn't have.
+pub fn own_fonts() -> [&'static [u8]; 4] {
+    [GEIST, GEIST_SEMIBOLD, POPPINS_LIGHT, POPPINS_MEDIUM]
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Weight {
     Regular,

@@ -1,7 +1,7 @@
 //! The widget's life: what happens each tick and on each mouse event, and when to draw.
 
 mod account;
-mod dialog;
+pub mod dialog;
 mod list;
 mod menu;
 mod toast;
@@ -16,7 +16,7 @@ use crate::media::Command;
 use crate::net::Http;
 use crate::motion::{ColorFade, Level, Wave, next_alpha, play_radius, target_alpha};
 use crate::num::{py_round, py_round_to};
-use crate::dialog::alarm::AlarmDialog;
+use crate::dialog::{Field, Kind};
 use crate::palette::{Rgb as Color, accent};
 use crate::paths::AppPaths;
 use crate::picture::decode;
@@ -46,7 +46,7 @@ pub enum Pane {
     Widget,
     Menu,
     Toast,
-    Dialog,
+    Dialog(Kind),
 }
 
 /// Everything the app asks of Windows and Spotify; made up in tests.
@@ -63,9 +63,15 @@ pub trait Desktop {
     fn open_menu(&mut self, size: (usize, usize));
     fn close_menu(&mut self);
     /// A normal window in these colours (back, text); it appears with its first picture.
-    fn open_dialog(&mut self, title: &str, size: (usize, usize), colors: (Color, Color));
-    fn raise_dialog(&mut self);
-    fn close_dialog(&mut self);
+    /// False: Windows didn't make one.
+    fn open_dialog(&mut self, kind: Kind, title: &str, size: (usize, usize), colors: (Color, Color)) -> bool;
+    fn raise_dialog(&mut self, kind: Kind);
+    fn close_dialog(&mut self, kind: Kind);
+    /// Windows' own text field in it, with a text; it has the keyboard.
+    fn place_field(&mut self, kind: Kind, field: &Field, text: &str);
+    fn field_text(&mut self, kind: Kind) -> String;
+    /// Give the keyboard to the field, or to the rest of the window.
+    fn focus_field(&mut self, kind: Kind, on: bool);
     fn menu_has_focus(&self) -> bool;
     /// The mouse on the screen, and whether its left or right button is down.
     fn cursor(&self) -> (i32, i32);
@@ -219,7 +225,7 @@ pub struct App<D> {
     /// Mini mode's scrolling title, since when it scrolls, and how far it was drawn.
     scrolling: Option<(String, f64, i32)>,
     menu: Option<menu::Menu>,
-    dialog: Option<AlarmDialog>,
+    dialogs: Vec<dialog::Open>,
     /// Programs with sound when the menu's page about them was drawn.
     sounding: Vec<String>,
 
@@ -352,7 +358,7 @@ impl<D: Desktop> App<D> {
             move_to: None,
             scrolling: None,
             menu: None,
-            dialog: None,
+            dialogs: Vec::new(),
             sounding: Vec::new(),
             last_tick: now,
             last_saved: 0.0,
@@ -439,7 +445,7 @@ impl<D: Desktop> App<D> {
     /// When wake() wants to be called next.
     pub fn due(&self) -> f64 {
         let menu = self.menu.as_ref().map(menu::Menu::due);
-        let others = [self.leave_due, self.alpha_due, self.lists.refresh_due, menu, self.toast.due, self.warn_due].into_iter().flatten();
+        let others = [self.leave_due, self.alpha_due, self.lists.refresh_due, menu, self.toast.due, self.warn_due, self.dialogs_due()].into_iter().flatten();
         others.fold(self.tick_due.min(self.bottom_due), f64::min)
     }
 
@@ -463,6 +469,7 @@ impl<D: Desktop> App<D> {
             app.wake_menu(now);
             app.wake_lists(now);
             app.wake_toast(now);
+            app.wake_dialogs(now);
             if app.warn_due.take_if(|t| *t <= now).is_some() {
                 let (text, sub) = (app.t("cfg_unread"), Some(app.t("cfg_unread2")));
                 app.say(Message { icon: '\u{E711}', text, sub, value: None }, 8.0, None, now);
@@ -902,7 +909,7 @@ impl<D: Desktop> App<D> {
             Pane::Widget => app.handle(e, now),
             Pane::Menu => app.menu_event(e, now),
             Pane::Toast => app.toast_event(e, now),
-            Pane::Dialog => app.dialog_event(e),
+            Pane::Dialog(kind) => app.dialog_event(kind, e, now),
         });
     }
 
@@ -945,7 +952,7 @@ impl<D: Desktop> App<D> {
             Event::Wheel { x, y, up, ctrl } => self.wheel(x, y, up, ctrl, now),
             Event::DisplayChange if self.drag_window.is_none() => self.place(false),
             Event::Shortcut(s) => self.shortcut(s, now),
-            Event::DisplayChange | Event::Key(_) | Event::FocusLost | Event::Paint => {}
+            Event::DisplayChange | Event::Key(_) | Event::FocusLost | Event::Paint | Event::Typed | Event::FieldFocus(_) => {}
             Event::Close => self.quitting = true,
         }
     }
@@ -1100,6 +1107,8 @@ impl<D: Desktop> App<D> {
 
     /// Before the program ends.
     pub fn quit(&mut self, now: f64) {
+        self.dialogs.iter().for_each(|d| self.d.close_dialog(d.kind()));
+        self.dialogs.clear();
         self.stats.save(true);
         self.cfg.save_again();
         // turned down right now: put the volume back

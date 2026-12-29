@@ -1,7 +1,10 @@
 //! One test: windows belong to the thread that made them, and handle counts are the program's.
 
 use coverglow::draw::image::{Image, Rgba};
-use coverglow::win::dialog::DialogWindow;
+use coverglow::dialog::{Field, FieldFont};
+use coverglow::draw::painter::Ui;
+use coverglow::win::desktop::Rect;
+use coverglow::win::dialog::{DialogWindow, fit};
 use coverglow::win::hotkeys::{Shortcut, register, unregister};
 use coverglow::win::window::{Event, Key, Kind, LayeredWindow, next_event};
 use std::time::{Duration, Instant};
@@ -169,6 +172,8 @@ fn the_window_works() {
     assert_eq!(asks, 1);
     drop(dialog);
 
+    the_text_field_works();
+
     // waiting ends on time
     let start = Instant::now();
     assert!(next_event(start + Duration::from_millis(60)).is_none());
@@ -182,4 +187,60 @@ fn the_window_works() {
         w.show(&picture(200, 100, 5), 100, None);
     }
     assert_eq!(handles(), before);
+}
+
+/// The text field of a dialog; the window is never shown.
+fn the_text_field_works() {
+    let post = |hwnd, msg, wp: usize| {
+        // SAFETY: a message to our own window.
+        unsafe { PostMessageW(Some(hwnd), msg, WPARAM(wp), LPARAM(0)) }.unwrap()
+    };
+    let mut before = [0; 2];
+    for (i, font) in [FieldFont::Mono, FieldFont::Text(Ui::Neu), FieldFont::Text(Ui::Shadcn)].into_iter().enumerate() {
+        let mut d = DialogWindow::new("Test", (320, 200), ([20, 30, 40], [255; 3])).unwrap();
+        let field = Field { area: [30, 40, 290, 84], font, font_size: 16, ink: [250; 3], back: [40, 50, 60] };
+        d.place_field(&field, "ab").unwrap();
+        assert_eq!(d.field_text(), "ab");
+        // SAFETY: our own window; the field is its only child.
+        let edit = unsafe { GetWindow(d.hwnd(), GW_CHILD) }.unwrap();
+        events(Duration::from_millis(30));
+        for c in "ş夜".encode_utf16() {
+            post(edit, WM_CHAR, c as usize);
+        }
+        assert_eq!(events(Duration::from_millis(60)), [Event::Typed, Event::Typed]);
+        let mut typed: Vec<char> = d.field_text().chars().collect();
+        typed.sort();
+        assert_eq!(typed, ['a', 'b', 'ş', '夜']); // wherever the caret was
+        // Enter, Tab and Escape are the window's; nothing of them is written
+        for key in [0x0D, 0x09, 0x1B] {
+            post(edit, WM_KEYDOWN, key);
+            post(edit, WM_CHAR, key);
+        }
+        let keys = [Key::Enter, Key::Tab { back: false }, Key::Escape].map(Event::Key);
+        let got: Vec<Event> = events(Duration::from_millis(60)).into_iter().filter(|e| *e != Event::Typed).collect();
+        assert_eq!(got, keys);
+        assert_eq!(d.field_text().chars().count(), 4);
+        // its mouse pointer is its own: the window doesn't answer for it
+        // SAFETY: our own windows.
+        let own = unsafe { SendMessageW(d.hwnd(), WM_SETCURSOR, Some(WPARAM(d.hwnd().0 as usize)), Some(LPARAM(HTCLIENT as isize))) };
+        let fields = unsafe { SendMessageW(d.hwnd(), WM_SETCURSOR, Some(WPARAM(edit.0 as usize)), Some(LPARAM(HTCLIENT as isize))) };
+        assert_eq!((own.0, fields.0), (1, 0));
+        drop(d);
+        events(Duration::from_millis(30));
+        if i == 0 {
+            before = handles();
+        }
+    }
+    let after = handles();
+    assert!((0..2).all(|i| after[i] <= before[i]), "{before:?} {after:?}");
+}
+
+#[test]
+fn a_grown_window_stays_on_the_screen() {
+    let work = Rect { left: 0, top: 0, right: 1920, bottom: 1040 };
+    let at = |left, top, w, h| fit(Rect { left, top, right: left + w, bottom: top + h }, work);
+    assert_eq!(at(300, 200, 500, 400), (300, 200));
+    assert_eq!(at(300, 700, 500, 600), (300, 440));
+    assert_eq!(at(-20, 900, 500, 1200), (0, 0)); // higher than the screen: the title bar stays reachable
+    assert_eq!(at(1800, 10, 500, 100), (1420, 10));
 }

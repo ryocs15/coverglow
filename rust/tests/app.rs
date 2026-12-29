@@ -11,7 +11,9 @@ use coverglow::player::TrackState;
 use coverglow::sound::Clock;
 use coverglow::store::read_json;
 use coverglow::win::desktop::{Monitor, Rect};
+use coverglow::app::dialog::Open;
 use coverglow::dialog::alarm::Spot;
+use coverglow::dialog::{Field, Kind};
 use coverglow::palette::Rgb as Color;
 use coverglow::win::hotkeys::Shortcut;
 use coverglow::win::window::{Event, Key};
@@ -23,6 +25,7 @@ use coverglow::widget::{Hit, Tab, Top};
 use http::FakeHttp;
 use serde_json::{Value, json};
 use std::cell::{Ref, RefCell, RefMut};
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use tempfile::TempDir;
@@ -49,7 +52,7 @@ struct World {
     /// The window of the app under the mouse; None: none.
     under_mouse: Option<Pane>,
     toast: Option<ToastWindow>,
-    dialog: bool,
+    dialogs: HashMap<Kind, DialogWindow>,
     raised: u32,
     /// A game or film in front, and whether it shows the mouse.
     fullscreen: Option<Rect>,
@@ -81,6 +84,16 @@ struct MenuWindow {
 }
 
 #[derive(Default)]
+struct DialogWindow {
+    title: String,
+    drawn: u32,
+    size: (usize, usize),
+    /// What is in its text field; None: it has no field.
+    field: Option<String>,
+    in_field: bool,
+}
+
+#[derive(Default)]
 struct ToastWindow {
     drawn: u32,
     alpha: u8,
@@ -99,8 +112,9 @@ impl Desktop for Fake {
             (m.drawn, m.at, m.height) = (m.drawn + 1, move_to.unwrap(), img.h);
             return;
         }
-        if pane == Pane::Dialog {
-            assert!(w.dialog);
+        if let Pane::Dialog(kind) = pane {
+            let d = w.dialogs.get_mut(&kind).expect("it is open");
+            (d.drawn, d.size) = (d.drawn + 1, (img.w, img.h));
             return;
         }
         if pane == Pane::Toast {
@@ -122,16 +136,29 @@ impl Desktop for Fake {
     fn close_menu(&mut self) {
         self.0.borrow_mut().menu = None;
     }
-    fn open_dialog(&mut self, _: &str, _: (usize, usize), _: (Color, Color)) {
+    fn open_dialog(&mut self, kind: Kind, title: &str, _: (usize, usize), _: (Color, Color)) -> bool {
+        let window = DialogWindow { title: title.into(), ..DialogWindow::default() };
+        assert!(self.0.borrow_mut().dialogs.insert(kind, window).is_none(), "one of a kind");
+        true
+    }
+    fn raise_dialog(&mut self, kind: Kind) {
         let mut w = self.0.borrow_mut();
-        assert!(!w.dialog, "only one at a time");
-        w.dialog = true;
+        assert!(w.dialogs.contains_key(&kind));
+        w.raised += 1;
     }
-    fn raise_dialog(&mut self) {
-        self.0.borrow_mut().raised += 1;
+    fn close_dialog(&mut self, kind: Kind) {
+        self.0.borrow_mut().dialogs.remove(&kind);
     }
-    fn close_dialog(&mut self) {
-        self.0.borrow_mut().dialog = false;
+    fn place_field(&mut self, kind: Kind, _: &Field, text: &str) {
+        let mut w = self.0.borrow_mut();
+        let d = w.dialogs.get_mut(&kind).unwrap();
+        (d.field, d.in_field) = (Some(text.into()), true);
+    }
+    fn field_text(&mut self, kind: Kind) -> String {
+        self.0.borrow().dialogs[&kind].field.clone().unwrap()
+    }
+    fn focus_field(&mut self, kind: Kind, on: bool) {
+        self.0.borrow_mut().dialogs.get_mut(&kind).unwrap().in_field = on;
     }
     fn menu_has_focus(&self) -> bool {
         !self.0.borrow().menu_lost_focus
@@ -154,7 +181,7 @@ impl Desktop for Fake {
             Pane::Widget => w.alpha = alpha,
             Pane::Menu => w.menu.as_mut().expect("the menu is open").alphas.push(alpha),
             Pane::Toast => w.toast.as_mut().expect("drawn first").alpha = alpha,
-            Pane::Dialog => panic!("it doesn't fade"),
+            Pane::Dialog(_) => panic!("it doesn't fade"),
         }
     }
     fn position(&self) -> (i32, i32) {
@@ -1243,19 +1270,20 @@ fn the_alarm_window_sets_the_time() {
         t.open_menu();
         t.choose("Alarm");
         t.choose("Set time…  (07:59)");
-        assert!(t.w().dialog && !t.menu_open());
+        assert!(t.w().dialogs.contains_key(&Kind::Alarm) && !t.menu_open());
     }
     assert_eq!(t.w().raised, 1); // it was already open
     let click = |t: &mut Test, spot| {
-        let (x, y) = t.app.dialog().unwrap().place_of(spot).unwrap();
-        t.app.event(Pane::Dialog, Event::Press { x, y, screen: (0, 0) }, t.now);
-        t.app.event(Pane::Dialog, Event::Release { x, y }, t.now);
+        let [Open::Alarm(d)] = t.app.windows() else { panic!() };
+        let (x, y) = d.place_of(spot).unwrap();
+        t.app.event(Pane::Dialog(Kind::Alarm), Event::Press { x, y, screen: (0, 0) }, t.now);
+        t.app.event(Pane::Dialog(Kind::Alarm), Event::Release { x, y }, t.now);
     };
     click(&mut t, Spot::Step(0, 1));
     click(&mut t, Spot::Step(1, 1));
     assert_eq!(t.cfg("alarm"), json!({"on": false, "time": "07:59"})); // not before Save
     click(&mut t, Spot::Save);
-    assert_eq!((t.cfg("alarm"), t.w().dialog), (json!({"on": true, "time": "08:00"}), false));
+    assert_eq!((t.cfg("alarm"), t.w().dialogs.len()), (json!({"on": true, "time": "08:00"}), 0));
     t.pass(1.0);
     assert_eq!(t.w().commands, [Command::Play]); // it is 08:00
 }

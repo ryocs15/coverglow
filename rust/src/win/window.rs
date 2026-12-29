@@ -19,7 +19,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_ESCAPE, GetKeyState, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_ESCAPE, GetKeyState, VK_RETURN, VK_DOWN, VK_NEXT, VK_PRIOR, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, WA_INACTIVE,
@@ -49,6 +49,10 @@ pub enum Event {
     LostMouse,
     Key(Key),
     Shortcut(Shortcut),
+    /// The text in a dialog's field changed.
+    Typed,
+    /// A dialog's field has the keyboard now, or no longer.
+    FieldFocus(bool),
     /// Another window has the keyboard now.
     FocusLost,
     /// Monitors, resolution or taskbar changed.
@@ -66,6 +70,10 @@ pub enum Key {
     Space,
     /// back: with Shift.
     Tab { back: bool },
+    Up,
+    Down,
+    PageUp,
+    PageDown,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,8 +106,12 @@ fn mouse<T>(hwnd: HWND, f: impl FnOnce(&mut Mouse) -> T) -> T {
     MICE.with_borrow_mut(|mice| f(mice.entry(hwnd.0 as isize).or_default()))
 }
 
+pub(super) fn push(hwnd: HWND, e: Event) {
+    EVENTS.with_borrow_mut(|q| q.push_back((hwnd, e)));
+}
+
 pub(super) unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    let send = |e| EVENTS.with_borrow_mut(|q| q.push_back((hwnd, e)));
+    let send = |e| push(hwnd, e);
     let (x, y) = (lp.0 as i16 as i32, (lp.0 >> 16) as i16 as i32);
     let on_screen = || {
         let mut p = POINT { x, y };
@@ -159,7 +171,8 @@ pub(super) unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp
                 send(Event::Wheel { x: p.x, y: p.y, up: steps > 0, ctrl: wp.0 & CTRL != 0 });
             }
         }
-        WM_SETCURSOR if lp.0 as u16 as u32 == HTCLIENT => {
+        // not for a text field in it, which has its own
+        WM_SETCURSOR if lp.0 as u16 as u32 == HTCLIENT && wp.0 == hwnd.0 as usize => {
             point_with(mouse(hwnd, |m| m.hand));
             return LRESULT(1);
         }
@@ -170,6 +183,10 @@ pub(super) unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp
         WM_KEYDOWN if wp.0 as u16 == VK_BACK.0 => send(Event::Key(Key::Back)),
         WM_KEYDOWN if wp.0 as u16 == VK_RETURN.0 => send(Event::Key(Key::Enter)),
         WM_KEYDOWN if wp.0 as u16 == VK_SPACE.0 => send(Event::Key(Key::Space)),
+        WM_KEYDOWN if wp.0 as u16 == VK_UP.0 => send(Event::Key(Key::Up)),
+        WM_KEYDOWN if wp.0 as u16 == VK_DOWN.0 => send(Event::Key(Key::Down)),
+        WM_KEYDOWN if wp.0 as u16 == VK_PRIOR.0 => send(Event::Key(Key::PageUp)),
+        WM_KEYDOWN if wp.0 as u16 == VK_NEXT.0 => send(Event::Key(Key::PageDown)),
         WM_KEYDOWN if wp.0 as u16 == VK_TAB.0 => {
             let back = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             send(Event::Key(Key::Tab { back }));

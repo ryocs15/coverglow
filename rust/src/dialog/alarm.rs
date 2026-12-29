@@ -1,8 +1,8 @@
 //! The alarm's time: two numbers with arrows, a switch and Save.
 
-use super::{Area, ButtonKind, ButtonState, Kit, inside};
+use super::{Area, Button, ButtonKind, ButtonState, Deed, Dialog, Kit, Outcome, Type, inside};
 use crate::draw::image::Rgba;
-use crate::draw::text::{Anchor, FontDirs, TextFont, Weight};
+use crate::draw::text::Anchor;
 use crate::lang::{Lang, t_in};
 use crate::menu::panel::switch;
 use crate::palette::{Palette, Rgb as Color};
@@ -24,22 +24,14 @@ pub enum Spot {
     Save,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Outcome {
-    Nothing,
-    Redraw,
-    Close,
-    /// "07:30"
-    Save { on: bool, time: String },
-}
+const TITLE: Type = (15, true);
+const TEXT: Type = (9, false);
+const DIGITS: Type = (28, true);
+const LABEL: Type = (10, false);
 
 pub struct AlarmDialog {
     kit: Kit,
     lang: Lang,
-    title: TextFont,
-    text: TextFont,
-    digits: TextFont,
-    label: TextFont,
     pub size: (usize, usize),
     /// Everything clickable; those before `Switch` and after it are buttons.
     spots: Vec<(Spot, Area)>,
@@ -66,27 +58,20 @@ fn parse(time: &str) -> [u32; 2] {
     read().unwrap_or([8, 0])
 }
 
-fn kind(spot: Spot) -> ButtonKind {
+fn kind(spot: Spot) -> Button {
     match spot {
-        Spot::Save => ButtonKind::Filled,
-        Spot::Step(..) => ButtonKind::Small,
-        _ => ButtonKind::Text,
+        Spot::Save => (ButtonKind::Filled, false),
+        spot => (ButtonKind::Text, matches!(spot, Spot::Step(..))),
     }
 }
 
 impl AlarmDialog {
     /// s: physical pixels per logical one; time: "08:00".
     pub fn new(look: &Look, pal: Palette, s: f64, time: &str) -> AlarmDialog {
-        let (ui, lang, dirs) = (look.ui, look.lang, FontDirs::system());
-        // sizes in points, as they are 96 / 72 pixels
-        let font = |weight, points: f64| TextFont::new(&dirs, ui, weight, points * 96.0 / 72.0, s);
+        let lang = look.lang;
         let mut d = AlarmDialog {
-            kit: Kit::new(look, s, pal, &dirs),
+            kit: Kit::new(look, s, pal),
             lang,
-            title: font(Weight::Semibold, 15.0),
-            text: font(Weight::Regular, 9.0),
-            digits: font(Weight::Semibold, 28.0),
-            label: font(Weight::Regular, 10.0),
             size: (0, 0),
             spots: Vec::new(),
             pickers: Default::default(),
@@ -112,20 +97,20 @@ impl AlarmDialog {
 
     fn lay_out(&mut self) {
         let (left, top) = PAD;
-        let mut y = top + self.kit.high(&self.title) + 2 * ROOM + 4 + ROOM;
+        let mut y = top + self.kit.line(TITLE) + 2 * ROOM + 4 + ROOM;
         let mut wide = 0.0f64;
-        let line_h = self.kit.high(&self.text);
+        let line_h = self.kit.line(TEXT);
         for (line, at) in &mut self.lines {
             *at = y;
             y += line_h;
-            wide = wide.max(self.text.length(line));
+            wide = wide.max(self.kit.font(TEXT).length(line));
         }
         y += ROOM + 12;
 
-        let digits_w = (3.0 * self.digits.length("0")).round() as i32 + 2 * ROOM;
-        let digits_h = self.kit.high(&self.digits) + 12;
-        let colon = self.digits.length(":").round() as i32 + 2 * ROOM + 16;
-        let (w, h) = self.kit.button_size("▲", ButtonKind::Small);
+        let digits_w = (3.0 * self.kit.font(DIGITS).length("0")).round() as i32 + 2 * ROOM;
+        let digits_h = self.kit.line(DIGITS) + 12;
+        let colon = self.kit.font(DIGITS).length(":").round() as i32 + 2 * ROOM + 16;
+        let (w, h) = self.kit.button_size("▲", kind(Spot::Step(0, 1)));
         for i in 0..2 {
             let x = left + i as i32 * (digits_w + colon);
             let arrow = x + (digits_w - w) / 2;
@@ -137,14 +122,15 @@ impl AlarmDialog {
         }
         y = self.pickers[0].0[3] + 14;
 
-        let label = self.label.length(&self.name(Spot::Switch)).round() as i32 + 2 * ROOM;
-        let h = self.kit.px(28.0).max(self.kit.high(&self.label) + 2 * ROOM);
+        let name = self.name(Spot::Switch);
+        let label = self.kit.font(LABEL).length(&name).round() as i32 + 2 * ROOM;
+        let h = self.kit.px(28.0).max(self.kit.line(LABEL) + 2 * ROOM);
         self.spots.push((Spot::Switch, [left, y, left + self.kit.px(46.0) + 8 + label, y + h]));
         y += h + 16;
 
         let (save, close) = (self.name(Spot::Save), self.name(Spot::Close));
-        let (sw, sh) = self.kit.button_size(&save, ButtonKind::Filled);
-        let (cw, ch) = self.kit.button_size(&close, ButtonKind::Text);
+        let (sw, sh) = self.kit.button_size(&save, kind(Spot::Save));
+        let (cw, ch) = self.kit.button_size(&close, kind(Spot::Close));
         let right = left + (wide.round() as i32 + 2 * ROOM).max(sw + cw + 8);
         self.spots.push((Spot::Save, [right - sw, y, right, y + sh]));
         let (x, down) = (right - sw - 4 - cw, y + (sh - ch) / 2);
@@ -166,13 +152,13 @@ impl AlarmDialog {
         let mut img = Rgba::new(self.size.0, self.size.1, ink(self.kit.back));
         let (on, dim) = (ink(self.kit.pal["on_surface"]), ink(self.kit.pal["on_surface_variant"]));
         let x = (PAD.0 + ROOM) as f64;
-        let y = (PAD.1 + ROOM) as f64 + self.kit.high(&self.title) as f64 / 2.0;
+        let y = (PAD.1 + ROOM) as f64 + self.kit.line(TITLE) as f64 / 2.0;
         let title = self.title();
-        self.title.draw(&mut img, x, y, &title, on, Anchor::LM);
-        let half = self.kit.high(&self.text) as f64 / 2.0;
+        self.kit.font(TITLE).draw(&mut img, x, y, &title, on, Anchor::LM);
+        let half = self.kit.line(TEXT) as f64 / 2.0;
         for (line, top) in &self.lines {
             let y = *top as f64 + half;
-            self.text.draw(&mut img, x, y, line, dim, Anchor::LM);
+            self.kit.font(TEXT).draw(&mut img, x, y, line, dim, Anchor::LM);
         }
 
         let center = |[x0, y0, x1, y1]: Area| ((x0 + x1) as f64 / 2.0, (y0 + y1) as f64 / 2.0);
@@ -181,11 +167,11 @@ impl AlarmDialog {
             let [x0, y0, x1, y1] = area;
             img.paste(&Rgba::new((x1 - x0) as usize, (y1 - y0) as usize, ink(behind)), x0, y0);
             let (x, y) = center(area);
-            self.digits.draw(&mut img, x, y, &format!("{:02}", self.time[i]), ink(digit), Anchor::MM);
+            self.kit.font(DIGITS).draw(&mut img, x, y, &format!("{:02}", self.time[i]), ink(digit), Anchor::MM);
         }
         let ([_, y0, x0, y1], [x1, ..]) = (self.pickers[0].1, self.pickers[1].1);
         let (x, y) = center([x0, y0, x1, y1]);
-        self.digits.draw(&mut img, x, y, ":", on, Anchor::MM);
+        self.kit.font(DIGITS).draw(&mut img, x, y, ":", on, Anchor::MM);
 
         for (spot, area) in self.spots.clone() {
             let name = self.name(spot);
@@ -194,7 +180,7 @@ impl AlarmDialog {
                 let at = (area[0] as f64 / s + 3.0, y / s);
                 switch(&mut self.kit.painter, &mut img, &self.kit.pal, s, at, self.on, false);
                 let x = area[0] + self.kit.px(46.0) + 8 + ROOM;
-                self.label.draw(&mut img, x as f64, y, &name, on, Anchor::LM);
+                self.kit.font(LABEL).draw(&mut img, x as f64, y, &name, on, Anchor::LM);
                 continue;
             }
             let hot = self.hover == Some(spot) || self.focus.is_some_and(|i| BUTTONS[i] == spot);
@@ -233,7 +219,10 @@ impl AlarmDialog {
                 Outcome::Redraw
             }
             Spot::Close => Outcome::Close,
-            Spot::Save => Outcome::Save { on: self.on, time: format!("{:02}:{:02}", self.time[0], self.time[1]) },
+            Spot::Save => {
+                let time = format!("{:02}:{:02}", self.time[0], self.time[1]);
+                Outcome::Do(Deed::SaveAlarm { on: self.on, time })
+            }
         }
     }
 
@@ -283,5 +272,23 @@ impl AlarmDialog {
             Event::Paint => Outcome::Redraw,
             _ => Outcome::Nothing,
         }
+    }
+}
+
+impl Dialog for AlarmDialog {
+    fn title(&self) -> String {
+        self.title()
+    }
+    fn colors(&self) -> (Color, Color) {
+        self.colors()
+    }
+    fn draw(&mut self) -> Rgba {
+        self.draw()
+    }
+    fn hand(&self, x: i32, y: i32) -> bool {
+        self.at(x, y).is_some()
+    }
+    fn event(&mut self, e: Event, _now: f64) -> Outcome {
+        self.event(e)
     }
 }

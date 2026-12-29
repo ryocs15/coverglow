@@ -2,6 +2,7 @@
 mod http;
 
 use coverglow::app::{App, Pane};
+use coverglow::dialog::Kind;
 use coverglow::log::{self, monotonic};
 use coverglow::media::{Command, Media, Source};
 use coverglow::paths::AppPaths;
@@ -104,11 +105,11 @@ fn the_app_starts_draws_and_quits() {
                 pass(&mut app, 110);
             }
         }
-        if app.dialog().is_some() {
+        if !app.windows().is_empty() {
             pass(&mut app, 100);
-            app.event(Pane::Dialog, Event::Key(Key::Escape), monotonic());
+            app.event(Pane::Dialog(Kind::Alarm), Event::Key(Key::Escape), monotonic());
         }
-        assert!(app.dialog().is_none());
+        assert!(app.windows().is_empty());
         app.quit(monotonic());
         assert!(app.host().drawn_something(), "{ui}");
         assert!(sent.try_recv().is_err(), "nothing was clicked");

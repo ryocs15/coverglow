@@ -3,6 +3,7 @@
 use super::desktop::{self, Monitor, Rect, Wallpaper};
 use super::{clipboard, hotkeys, spotify};
 use super::dialog::DialogWindow;
+use crate::dialog::{Field, Kind as DialogKind};
 use super::window::{Kind, LayeredWindow, next_event};
 use crate::app::{App, Desktop, Pane, window_size};
 use crate::draw::image::{Rgb, Rgba};
@@ -23,7 +24,7 @@ pub struct Host {
     menu: Option<LayeredWindow>,
     /// Made with the first toast, then kept.
     toast: Option<LayeredWindow>,
-    dialog: Option<DialogWindow>,
+    dialogs: Vec<(DialogKind, DialogWindow)>,
     media: Media,
     volume: AppVolume<CoreAudio>,
     wallpaper: Wallpaper,
@@ -33,7 +34,7 @@ impl Host {
     pub fn new(media: Media, dpi: f64) -> Result<Host> {
         let (w, h) = window_size(dpi);
         let window = LayeredWindow::new("Coverglow", Kind::Desktop, w, h)?;
-        Ok(Host { window, menu: None, toast: None, dialog: None, media, volume: AppVolume::new(CoreAudio), wallpaper: Wallpaper::default() })
+        Ok(Host { window, menu: None, toast: None, dialogs: Vec::new(), media, volume: AppVolume::new(CoreAudio), wallpaper: Wallpaper::default() })
     }
 }
 
@@ -55,15 +56,19 @@ impl Host {
             Pane::Widget => Some(&mut self.window),
             Pane::Menu => self.menu.as_mut(),
             Pane::Toast => self.toast.as_mut(),
-            Pane::Dialog => None, // not a layered one
+            Pane::Dialog(_) => None, // not a layered one
         }
     }
 
     fn windows(&self) -> impl Iterator<Item = (Pane, HWND)> {
         let others = [(Pane::Menu, &self.menu), (Pane::Toast, &self.toast)];
         let others = others.into_iter().filter_map(|(pane, w)| Some((pane, w.as_ref()?.hwnd())));
-        let dialog = self.dialog.as_ref().map(|w| (Pane::Dialog, w.hwnd()));
+        let dialog = self.dialogs.iter().map(|(kind, w)| (Pane::Dialog(*kind), w.hwnd()));
         [(Pane::Widget, self.window.hwnd())].into_iter().chain(others).chain(dialog)
+    }
+
+    fn dialog(&mut self, kind: DialogKind) -> Option<&mut DialogWindow> {
+        self.dialogs.iter_mut().find(|(k, _)| *k == kind).map(|(_, w)| w)
     }
 
     fn own(&self) -> Vec<HWND> {
@@ -110,8 +115,8 @@ impl Desktop for Host {
             self.toast = LayeredWindow::new("CoverglowToast", Kind::Overlay, img.w, img.h).ok();
             self.set_alpha(pane, 0); // it fades in
         }
-        if let (Pane::Dialog, Some(w)) = (pane, &mut self.dialog) {
-            w.show(img);
+        if let Pane::Dialog(kind) = pane {
+            self.dialog(kind).into_iter().for_each(|w| w.show(img));
         } else if let Some(w) = self.pane(pane) {
             w.show(img, rows, move_to);
         }
@@ -141,8 +146,8 @@ impl Desktop for Host {
     }
 
     fn set_cursor(&mut self, pane: Pane, hand: bool) {
-        if let (Pane::Dialog, Some(w)) = (pane, &self.dialog) {
-            w.set_cursor(hand);
+        if let Pane::Dialog(kind) = pane {
+            self.dialog(kind).into_iter().for_each(|w| w.set_cursor(hand));
         } else if let Some(w) = self.pane(pane) {
             w.set_cursor(hand);
         }
@@ -241,19 +246,37 @@ impl Desktop for Host {
         self.menu = None;
     }
 
-    fn open_dialog(&mut self, title: &str, size: (usize, usize), colors: (Color, Color)) {
-        let window = DialogWindow::new(title, size, colors);
-        self.dialog = window.map_err(|e| log(&format!("could not open a window: {e:?}"))).ok();
+    fn open_dialog(&mut self, kind: DialogKind, title: &str, size: (usize, usize), colors: (Color, Color)) -> bool {
+        match DialogWindow::new(title, size, colors) {
+            Ok(w) => self.dialogs.push((kind, w)),
+            Err(e) => {
+                log(&format!("could not open a window: {e:?}"));
+                return false;
+            }
+        }
+        true
     }
 
-    fn raise_dialog(&mut self) {
-        if let Some(w) = &self.dialog {
-            w.focus();
+    fn raise_dialog(&mut self, kind: DialogKind) {
+        self.dialog(kind).into_iter().for_each(|w| w.focus());
+    }
+
+    fn close_dialog(&mut self, kind: DialogKind) {
+        self.dialogs.retain(|(k, _)| *k != kind);
+    }
+
+    fn place_field(&mut self, kind: DialogKind, field: &Field, text: &str) {
+        if let Some(Err(e)) = self.dialog(kind).map(|w| w.place_field(field, text)) {
+            log(&format!("could not make a text field: {e:?}"));
         }
     }
 
-    fn close_dialog(&mut self) {
-        self.dialog = None;
+    fn field_text(&mut self, kind: DialogKind) -> String {
+        self.dialog(kind).map(|w| w.field_text()).unwrap_or_default()
+    }
+
+    fn focus_field(&mut self, kind: DialogKind, on: bool) {
+        self.dialog(kind).into_iter().for_each(|w| w.focus_field(on));
     }
 
     fn menu_has_focus(&self) -> bool {
