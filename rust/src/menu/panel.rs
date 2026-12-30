@@ -8,6 +8,7 @@ use crate::draw::scale::gaussian_blur;
 use crate::draw::text::{Anchor, FontDirs, IconFont, TextFont, Weight, fit_text};
 use crate::num::py_round;
 use crate::palette::{Palette, Rgb as Color, Seed, build_scheme, mix, readable};
+use crate::timing::FRAME_MS;
 use crate::widget::card::Card;
 use crate::widget::{Background, Look};
 use crate::win::desktop::Rect;
@@ -52,6 +53,59 @@ pub struct Picture {
     pub pos: (i32, i32),
     /// A choice is still sliding: draw again with the next frame.
     pub moving: bool,
+    /// Opacity of the whole window.
+    pub alpha: u8,
+}
+
+/// The parts of the last drawing, for the pictures of a movement.
+struct Drawing {
+    img: Rgba,
+    /// Card and shadow.
+    back: Rgba,
+    /// The rows that are visible.
+    page: Rgba,
+    pos: (i32, i32),
+}
+
+enum Kind {
+    Open,
+    /// From another page, whose rows leave to this side (1: left, -1: right).
+    Turn(Drawing, f64),
+    Close,
+}
+
+struct Movement {
+    kind: Kind,
+    pictures: u32,
+    since: f64,
+}
+
+impl Movement {
+    fn new(kind: Kind) -> Movement {
+        Movement { kind, pictures: 0, since: 0.0 }
+    }
+
+    /// 0 to 1. It starts with the first picture, however long that took to draw.
+    fn progress(&mut self, now: f64) -> f64 {
+        if self.pictures < 2 {
+            self.since = now - self.pictures as f64 * FRAME_MS / 1000.0;
+        }
+        self.pictures += 1;
+        let seconds = match self.kind {
+            Kind::Open => 0.22,
+            Kind::Turn(..) => 0.26,
+            Kind::Close => 0.13,
+        };
+        ((now - self.since) / seconds).min(1.0)
+    }
+}
+
+/// Card and shadow in another height: the bottom edge moves, the middle is the same everywhere.
+fn with_height(back: &Rgba, h: usize, edge: usize) -> Rgba {
+    let (w, edge) = (back.w as i32, edge.min(h) as i32);
+    let mut out = back.crop(0, 0, w, h as i32);
+    out.paste(&back.crop(0, back.h as i32 - edge, w, back.h as i32), 0, h as i32 - edge);
+    out
 }
 
 /// The first place of the panel decides which edge stays when pages of other heights follow.
@@ -82,6 +136,8 @@ pub struct Panel {
     painter: Painter,
     /// Sliding choices: from, to, since.
     slides: HashMap<(Page, usize), (f64, f64, f64)>,
+    last: Option<Drawing>,
+    movement: Option<Movement>,
 }
 
 fn opaque([r, g, b]: Color) -> [u8; 4] {
@@ -145,6 +201,8 @@ impl Panel {
             icons: HashMap::new(),
             painter: Painter::new(Style::new(Ui::Material, dpi)),
             slides: HashMap::new(),
+            last: None,
+            movement: None,
             dirs,
         }
     }
@@ -178,6 +236,87 @@ impl Panel {
             self.show_page(Page::Main);
         }
         deeper
+    }
+
+    // ---- movements: they start with the next picture
+
+    pub fn open(&mut self) {
+        self.movement = Some(Movement::new(Kind::Open));
+    }
+
+    /// Like show_page, or back (None).
+    pub fn turn(&mut self, page: Option<Page>) {
+        let old = self.last.take();
+        match page {
+            Some(page) => self.show_page(page),
+            None => _ = self.back(),
+        }
+        let side = if page.is_some() { 1.0 } else { -1.0 };
+        self.movement = old.map(|old| Movement::new(Kind::Turn(old, side)));
+    }
+
+    pub fn close(&mut self) {
+        self.movement = Some(Movement::new(Kind::Close));
+    }
+
+    pub fn moves(&self) -> bool {
+        self.movement.is_some()
+    }
+
+    /// The picture for this moment, without drawing the rows again.
+    pub fn frame(&mut self, now: f64) -> Option<Picture> {
+        let last = self.last.as_ref()?;
+        let done = |img: &Rgba, alpha| Picture { img: img.clone(), pos: last.pos, moving: false, alpha };
+        let Some(m) = &mut self.movement else { return Some(done(&last.img, 255)) };
+        let t = m.progress(now);
+        if t >= 1.0 {
+            let alpha = if matches!(m.kind, Kind::Close) { 0 } else { 255 };
+            self.movement = None;
+            return Some(done(&last.img, alpha));
+        }
+        let e = 1.0 - (1.0 - t).powi(3);
+        let full = last.back.h as f64;
+        let bottom = last.pos.1 as f64 + full;
+        let up = self.place.is_some_and(|p| p.up.is_some());
+        // height, bottom edge if it opened upward, opacity
+        let (h, bottom, alpha) = match &m.kind {
+            Kind::Open => (full * (0.6 + 0.4 * e), bottom, (t * 2.0).min(1.0)),
+            Kind::Turn(old, _) => {
+                let (from, was) = (old.back.h as f64, old.pos.1 as f64 + old.back.h as f64);
+                (from + (full - from) * e, was + (bottom - was) * e, 1.0)
+            }
+            Kind::Close => (full * (1.0 - 0.12 * e), bottom, 1.0 - t),
+        };
+        let h = py_round(h) as usize;
+        let top = match &m.kind {
+            _ if up => py_round(bottom) as i32 - h as i32,
+            Kind::Turn(old, _) => py_round(old.pos.1 as f64 + (last.pos.1 - old.pos.1) as f64 * e) as i32,
+            _ => last.pos.1,
+        };
+
+        let edge = py_round((2.0 * M + 18.0) * self.s) as usize;
+        let margin = py_round(M * self.s) as i32;
+        let high = (h as i32 - 2 * margin).max(0) as usize;
+        let mut rows = Rgba::new(last.page.w, high, [0; 4]);
+        let mut put = |page: &Rgba, x: f64, strength: f64| {
+            let mut page = page.clone();
+            page.set_alpha(&page.alpha().fade(py_round(strength.clamp(0.0, 1.0) * 255.0) as u8));
+            rows.composite(&page, py_round(x * self.s) as i32, 0);
+        };
+        let back = match &m.kind {
+            Kind::Turn(old, side) => {
+                put(&old.page, -side * 28.0 * e, 1.0 - t * 3.3);
+                put(&last.page, side * 28.0 * (1.0 - e), (t - 0.2) * 1.8);
+                if old.back.h > last.back.h { &old.back } else { &last.back }
+            }
+            _ => {
+                put(&last.page, 0.0, 1.0);
+                &last.back
+            }
+        };
+        let mut img = with_height(back, h, edge);
+        img.composite(&rows, margin, margin);
+        Some(Picture { img, pos: (last.pos.0, top), moving: false, alpha: py_round(alpha * 255.0) as u8 })
     }
 
     // ---- mouse
@@ -295,7 +434,8 @@ impl Panel {
             y += height(row);
         }
 
-        let mut img = self.background(&card);
+        let back = self.background(&card);
+        let mut img = back.clone();
         let (top, bottom) = (self.x(self.scroll), self.x(self.scroll + self.vh));
         let mut part = page.img.crop(0, py_round(top) as i32, page.img.w as i32, py_round(bottom) as i32);
         let whole = Shape::rect(0.0, 0.0, part.w as f64, part.h as f64, self.x(18.0));
@@ -311,7 +451,9 @@ impl Panel {
             let bar = self.rect(M + PW - 6.0, M + from + 4.0, M + PW - 3.0, M + from + long - 4.0, 1.5);
             self.painter.rr(&mut img, bar, pal["on_surface"], 70);
         }
-        Picture { img, pos, moving: page.moving }
+        self.last = Some(Drawing { img, back, page: part, pos });
+        let picture = self.frame(now).expect("it was just drawn");
+        Picture { moving: page.moving, ..picture }
     }
 
     /// At the mouse when it opens; after that so that pages of any height stay on the screen.

@@ -1,9 +1,9 @@
-//! The open menu: fading in, changing pages, and closing at the right moment.
+//! The open menu: its movements, changing pages, and closing at the right moment.
 
 use super::{App, Desktop, Ears, Pane, is_on};
 use crate::draw::text::FontDirs;
 use crate::lang::{Lang, set_lang};
-use crate::menu::panel::Panel;
+use crate::menu::panel::{Panel, Picture};
 use crate::menu::{Action, MenuState, Page, rows};
 use crate::share::{file_name, song_link};
 use crate::timing::next_due;
@@ -12,22 +12,13 @@ use crate::widget::{Message, Track, scheme};
 use crate::win::desktop::monitor_at;
 use crate::win::window::{Event, Key};
 use serde_json::Value;
-use std::collections::VecDeque;
-
-/// Seconds between two steps of a fade.
-const STEP: f64 = 0.014;
-
-enum Fade {
-    Alpha(u8),
-    /// Draw another page (None: one back).
-    Page(Option<Page>),
-}
 
 pub(super) struct Menu {
     panel: Panel,
     opened: f64,
-    fade: VecDeque<Fade>,
-    fade_due: Option<f64>,
+    alpha: u8,
+    /// The next picture while it opens or changes its page.
+    move_due: Option<f64>,
     /// A chosen value is sliding to its place.
     slide_due: Option<f64>,
     /// Look for clicks elsewhere: without the keyboard, Windows doesn't tell about them.
@@ -41,22 +32,25 @@ pub(super) struct Menu {
 
 impl Menu {
     pub fn due(&self) -> f64 {
-        [self.fade_due, self.slide_due, self.focus_due].into_iter().flatten().fold(self.watch_due, f64::min)
+        [self.move_due, self.slide_due, self.focus_due].into_iter().flatten().fold(self.watch_due, f64::min)
     }
 }
 
 impl<D: Desktop> App<D> {
     /// Open the menu at a point of the screen; an open one moves there.
     pub(super) fn open_menu(&mut self, at: (i32, i32), now: f64) {
-        self.close_menu();
+        if self.menu.take().is_some() | self.closing.take().is_some() {
+            self.d.close_menu(); // at once: there is only one window for it
+        }
         let monitor = monitor_at(at, &self.d.monitors()).unwrap_or_default();
-        let panel = Panel::new(FontDirs::system(), self.dpi, at, monitor.work);
+        let mut panel = Panel::new(FontDirs::system(), self.dpi, at, monitor.work);
+        panel.open();
         self.d.open_menu(panel.window_size());
         self.menu = Some(Menu {
             panel,
             opened: now,
-            fade: [51, 102, 153, 204, 255].map(Fade::Alpha).into(),
-            fade_due: Some(now),
+            alpha: 0,
+            move_due: None,
             slide_due: None,
             watch_due: now + 0.04,
             web: 0,
@@ -68,8 +62,30 @@ impl<D: Desktop> App<D> {
     }
 
     pub(super) fn close_menu(&mut self) {
-        if self.menu.take().is_some() {
-            self.d.close_menu();
+        if let Some(mut menu) = self.menu.take() {
+            menu.panel.close();
+            self.closing = Some((menu.panel, 0.0));
+        }
+    }
+
+    /// Is it open (and not on its way out)? (tests)
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    fn fade_out_menu(&mut self, now: f64) {
+        let ms = self.frame_ms();
+        let Some((panel, due)) = self.closing.as_mut().filter(|(_, due)| *due <= now) else { return };
+        *due = next_due(*due, now, ms);
+        match panel.frame(now).filter(|p| p.alpha > 0) {
+            Some(p) => {
+                self.d.set_alpha(Pane::Menu, p.alpha);
+                self.d.show(Pane::Menu, &p.img, p.img.h, Some(p.pos));
+            }
+            None => {
+                self.closing = None;
+                self.d.close_menu();
+            }
         }
     }
 
@@ -112,11 +128,28 @@ impl<D: Desktop> App<D> {
         let picture = menu.panel.draw(&rows, &look, &pal, &mut |area| self.d.behind(area), now);
         let due = menu.slide_due.take().unwrap_or(now);
         menu.slide_due = picture.moving.then(|| next_due(due, now, ms));
-        self.d.show(Pane::Menu, &picture.img, picture.img.h, Some(picture.pos));
+        self.show_menu(picture, now);
+    }
+
+    fn show_menu(&mut self, p: Picture, now: f64) {
+        let ms = self.frame_ms();
+        let Some(menu) = &mut self.menu else { return };
+        let due = menu.move_due.take().unwrap_or(now);
+        menu.move_due = menu.panel.moves().then(|| next_due(due, now, ms));
+        if std::mem::replace(&mut menu.alpha, p.alpha) != p.alpha {
+            self.d.set_alpha(Pane::Menu, p.alpha);
+        }
+        self.d.show(Pane::Menu, &p.img, p.img.h, Some(p.pos));
     }
 
     pub(super) fn wake_menu(&mut self, now: f64) {
-        self.step_menu_fade(now);
+        self.fade_out_menu(now);
+        let Some(menu) = &mut self.menu else { return };
+        if menu.move_due.is_some_and(|t| t <= now)
+            && let Some(picture) = menu.panel.frame(now)
+        {
+            self.show_menu(picture, now);
+        }
         let Some(menu) = &mut self.menu else { return };
         if menu.slide_due.is_some_and(|t| t <= now) {
             self.draw_menu(now);
@@ -143,39 +176,14 @@ impl<D: Desktop> App<D> {
         }
     }
 
-    fn step_menu_fade(&mut self, now: f64) {
-        while let Some(menu) = &mut self.menu {
-            if menu.fade_due.is_none_or(|t| t > now) {
-                return;
-            }
-            match menu.fade.pop_front() {
-                Some(Fade::Alpha(a)) => {
-                    menu.fade_due = Some(now + STEP);
-                    self.d.set_alpha(Pane::Menu, a);
-                }
-                Some(Fade::Page(page)) => {
-                    if page == Some(Page::Devices) {
-                        self.lists.web.load_devices();
-                    }
-                    match page {
-                        Some(page) => menu.panel.show_page(page),
-                        None => _ = menu.panel.back(),
-                    }
-                    self.draw_menu(now); // faded, together with the move; then it comes back
-                }
-                None => menu.fade_due = None,
-            }
-        }
-    }
-
-    /// Quickly out, the new page, and in again.
+    /// To another page (None: one back): the rows change sides while the panel gets its new height.
     fn change_page(&mut self, page: Option<Page>, now: f64) {
+        if page == Some(Page::Devices) {
+            self.lists.web.load_devices();
+        }
         if let Some(menu) = &mut self.menu {
-            let out = [170, 95].map(Fade::Alpha);
-            let back = [165, 220, 255].map(Fade::Alpha);
-            menu.fade = out.into_iter().chain([Fade::Page(page)]).chain(back).collect();
-            menu.fade_due = Some(now);
-            self.step_menu_fade(now);
+            menu.panel.turn(page);
+            self.draw_menu(now);
         }
     }
 
@@ -189,9 +197,6 @@ impl<D: Desktop> App<D> {
                 self.draw_menu(now);
             }
             Event::Release { x, y } => {
-                if menu.fade.iter().any(|f| matches!(f, Fade::Page(_))) {
-                    return; // the page is just going
-                }
                 match menu.panel.click(x, y) {
                     None => self.close_menu(), // on its shadow
                     Some(None) => {}

@@ -1,8 +1,10 @@
-//! A change of view: the old and new pictures cross-fade while the card grows or shrinks.
+//! A change of view: the old and new pictures cross-fade while the card opens or closes like a
+//! blind. They move along with its top edge.
 
 use super::image::{Mask, Rgba};
 use super::painter::{Painter, Shape};
 use crate::num::py_round;
+use std::cmp::Ordering;
 
 pub struct Transition {
     old: Rgba,
@@ -15,6 +17,20 @@ pub struct Transition {
     from_bottom: bool,
     seconds: f64,
     start: f64,
+}
+
+/// Where the lower card has nothing (below it and at its round corners) the higher one shows; else
+/// that part would be see-through in between.
+fn fill(low: &mut Rgba, high: &Rgba) {
+    for (l, h) in low.data.as_chunks_mut::<4>().0.iter_mut().zip(high.data.as_chunks::<4>().0) {
+        let (a, whole) = (l[3] as u32, h[3] as u32);
+        if a < whole {
+            for i in 0..3 {
+                l[i] = ((l[i] as u32 * a + h[i] as u32 * (whole - a)) / whole) as u8;
+            }
+            l[3] = h[3];
+        }
+    }
 }
 
 impl Transition {
@@ -31,16 +47,17 @@ impl Transition {
         seconds: f64,
         now: f64,
     ) -> Transition {
-        let h = old_h.max(new_h);
-        let place = |img: &Rgba, own: usize| {
-            let mut out = Rgba::new(img.w, h, [0; 4]);
-            let y = if from_bottom { h - own } else { 0 };
-            out.paste(&img.crop(0, 0, img.w as i32, own as i32), 0, y as i32);
-            out
-        };
+        let h = old_h.max(new_h) as i32;
+        let place = |img: &Rgba, own: usize| img.crop(0, 0, img.w as i32, own as i32).crop(0, 0, img.w as i32, h);
+        let (mut old, mut new) = (place(old, old_h), place(new, new_h));
+        match old_h.cmp(&new_h) {
+            Ordering::Less => fill(&mut old, &new),
+            Ordering::Greater => fill(&mut new, &old),
+            Ordering::Equal => {}
+        }
         Transition {
-            old: place(old, old_h),
-            new: place(new, new_h),
+            old,
+            new,
             heights: (old_h as f64, new_h as f64),
             width: width as i32,
             radii,
@@ -65,7 +82,9 @@ impl Transition {
         let (y0, y1) = (py_round(top) as i32, py_round(top + h) as i32);
         let r = (py_round(between(self.radii)) as i32).min((y1 - y0) / 2).min(self.width / 2).max(1);
 
-        let mut frame = self.old.blend(&self.new, e as f32);
+        let mixed = self.old.blend(&self.new, e as f32);
+        let mut frame = Rgba::new(mixed.w, mixed.h, [0; 4]);
+        frame.paste(&mixed, 0, y0);
         let mut mask = Mask::new(frame.w, frame.h, [0]);
         mask.paste(&Mask::new(self.width as usize, (y1 - y0).max(0) as usize, [255]), 0, y0);
         let d = 2.0 * r as f64;

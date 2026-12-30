@@ -121,7 +121,7 @@ fn the_app_starts_draws_and_quits() {
         pass(&mut app, 150);
         for page in ["Appearance", "Widget", "Sleep timer", "Alarm", "Lower while talking", "Notifications", "Language"] {
             let Some((x, y)) = app.menu_row(page) else {
-                assert!(app.host().menu_closed(), "{page} is missing"); // someone uses the PC: it lost the focus
+                assert!(!app.menu_open(), "{page} is missing"); // someone uses the PC: it lost the focus
                 break;
             };
             app.event(Pane::Menu, Event::Release { x, y }, monotonic());

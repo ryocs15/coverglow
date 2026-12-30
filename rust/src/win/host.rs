@@ -45,11 +45,6 @@ impl Host {
 }
 
 impl Host {
-    /// (tests)
-    pub fn menu_closed(&self) -> bool {
-        self.menu.is_none()
-    }
-
     /// Is there a picture in the window? (tests)
     pub fn drawn_something(&mut self) -> bool {
         self.window.pixels().iter().any(|v| *v != 0)

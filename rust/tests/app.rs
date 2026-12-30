@@ -93,6 +93,8 @@ struct MenuWindow {
     at: (i32, i32),
     height: usize,
     alphas: Vec<u8>,
+    /// Top edge and height of each picture.
+    places: Vec<(i32, i32)>,
 }
 
 #[derive(Default)]
@@ -122,6 +124,7 @@ impl Desktop for Fake {
         if pane == Pane::Menu {
             let m = w.menu.as_mut().expect("the menu is open");
             (m.drawn, m.at, m.height) = (m.drawn + 1, move_to.unwrap(), img.h);
+            m.places.push((m.at.1, img.h as i32));
             return;
         }
         if let Pane::Dialog(kind) = pane {
@@ -421,7 +424,7 @@ impl Test {
     }
 
     fn menu_open(&self) -> bool {
-        self.w().menu.is_some()
+        self.app.menu_open()
     }
 
     fn click(&mut self, x: i32, y: i32) {
@@ -914,18 +917,56 @@ fn a_second_right_click_moves_the_menu() {
 }
 
 #[test]
-fn pages_fade_over() {
+fn the_menu_moves_without_jumps() {
+    // downward and upward from the mouse: the edge at the mouse stays where it is
+    for (y, up) in [(100, false), (1000, true)] {
+        let mut t = start(json!({}), song("S", false));
+        t.pass(1.0);
+        t.event(Event::RightClick { screen: (600, y) });
+        t.pass(0.4);
+        let moved = |t: &Test| std::mem::take(&mut t.set().menu.as_mut().unwrap().places);
+        let still = |places: &[(i32, i32)]| {
+            let edge = |(top, h): (i32, i32)| if up { top + h } else { top };
+            assert!(places.iter().all(|p| edge(*p) == edge(places[0])), "{places:?}");
+        };
+        let opening = moved(&t);
+        still(&opening);
+        assert!(opening.len() > 8 && opening.is_sorted_by_key(|p| p.1), "{opening:?}");
+        let alphas = std::mem::take(&mut t.set().menu.as_mut().unwrap().alphas);
+        assert!(alphas.is_sorted() && alphas.last() == Some(&255), "{alphas:?}");
+
+        t.choose("Language"); // a lower page
+        let turning = moved(&t);
+        still(&turning);
+        let main = opening.last().unwrap().1;
+        assert!(turning.len() > 8 && turning[0].1 == main && turning.last().unwrap().1 < main);
+        assert!(turning.is_sorted_by(|a, b| a.1 >= b.1), "{turning:?}");
+        assert!(turning.windows(2).all(|p| p[0].1 - p[1].1 < main / 4), "{turning:?}");
+        assert!(t.w().menu.as_ref().unwrap().alphas.is_empty(), "it stays solid");
+
+        // it closes at once for the app, and fades out on the screen
+        t.menu_event(Event::Release { x: 3, y: 3 });
+        assert!(!t.menu_open());
+        t.pass(0.06);
+        let alphas = t.w().menu.as_ref().unwrap().alphas.clone();
+        assert!(alphas.len() > 1 && alphas.is_sorted_by(|a, b| a > b), "{alphas:?}");
+        t.menu_event(Event::Release { x: 100, y: 100 }); // too late
+        t.pass(0.15);
+        assert!(t.w().menu.is_none());
+    }
+}
+
+#[test]
+fn a_menu_opens_while_the_last_one_fades_out() {
     let mut t = start(json!({}), song("S", false));
     t.pass(1.0);
-    t.event(Event::RightClick { screen: (600, 100) });
-    t.pass(0.2);
-    assert_eq!(t.w().menu.as_ref().unwrap().alphas, [51, 102, 153, 204, 255]);
-    let main = t.w().menu.as_ref().unwrap().height;
-    t.choose("Language");
-    let w = t.w();
-    let m = w.menu.as_ref().unwrap();
-    assert_eq!(m.alphas[5..], [170, 95, 165, 220, 255]);
-    assert!(m.height < main);
+    t.open_menu();
+    t.menu_event(Event::Key(Key::Escape));
+    t.pass(0.05);
+    t.open_menu(); // the made-up desktop panics if both have a window
+    assert!(t.menu_open() && t.w().menu.as_ref().unwrap().alphas.last() == Some(&255));
+    t.pass(1.0);
+    assert!(t.menu_open());
 }
 
 #[test]
@@ -1836,7 +1877,7 @@ fn tabs_switch_with_a_transition() {
     t.click_on(Hit::Tab(Tab::Stats));
     t.pass(0.5);
     let frames = t.w().full - full;
-    assert!((12..=17).contains(&frames), "{frames}"); // 0.2 s
+    assert!((18..=23).contains(&frames), "{frames}"); // 0.3 s
     assert_eq!((t.cfg("list_tab"), t.cfg("queue_collapsed")), (json!("stats"), json!(false)));
     assert_eq!(t.w().rows, with_body(286));
     assert_eq!(read_json(&t.dir.path().join("config.json")).unwrap()["list_tab"], "stats");
@@ -1909,7 +1950,7 @@ fn a_picked_song_shows_at_once() {
     let asked = net.count("/me/player/queue");
     t.click_on(Hit::Row(1));
     assert_eq!(t.w().commands, [Command::Skip(2)]);
-    t.pass(0.3);
+    t.pass(0.4);
     assert_eq!(t.w().rows, rows_body(1)); // A and B left the list
     assert_eq!(t.app.shown(), ("B".into(), "Artist".into()));
     // the song in between counts as nothing

@@ -15,6 +15,7 @@ use crate::draw::text::FontDirs;
 use crate::draw::transition::Transition;
 use crate::lang::{Lang, default_lang, set_lang, t_in};
 use crate::media::Command;
+use crate::menu::panel::Panel;
 use crate::net::Http;
 use crate::motion::{ColorFade, Level, Wave, next_alpha, play_radius, target_alpha};
 use crate::num::{py_round, py_round_to};
@@ -249,6 +250,8 @@ pub struct App<D> {
     /// Mini mode's scrolling title, since when it scrolls, and how far it was drawn.
     scrolling: Option<(String, f64, i32)>,
     menu: Option<menu::Menu>,
+    /// The menu that is fading out, and when its next picture is due.
+    closing: Option<(Panel, f64)>,
     dialogs: Vec<dialog::Open>,
     asked: Option<dialog::Asked>,
     import: Option<import::Import>,
@@ -387,6 +390,7 @@ impl<D: Desktop> App<D> {
             move_to: None,
             scrolling: None,
             menu: None,
+            closing: None,
             dialogs: Vec::new(),
             asked: None,
             import: None,
@@ -480,7 +484,8 @@ impl<D: Desktop> App<D> {
     /// When wake() wants to be called next.
     pub fn due(&self) -> f64 {
         let menu = self.menu.as_ref().map(menu::Menu::due);
-        let others = [self.leave_due, self.alpha_due, self.lists.refresh_due, menu, self.toast.due, self.warn_due, self.dialogs_due()].into_iter().flatten();
+        let closing = self.closing.as_ref().map(|(_, due)| *due);
+        let others = [closing, self.leave_due, self.alpha_due, self.lists.refresh_due, menu, self.toast.due, self.warn_due, self.dialogs_due()].into_iter().flatten();
         others.fold(self.tick_due.min(self.bottom_due), f64::min)
     }
 
@@ -738,6 +743,7 @@ impl<D: Desktop> App<D> {
         let radii = (old_r, self.corner());
         let sizes = (old_h as usize, h as usize);
         let from_bottom = self.from_bottom && h != old_h;
+        let seconds = if h == old_h { seconds } else { f64::max(seconds, 0.3) }; // it also moves
         let t = Transition::new(&old, sizes.0, &self.frame, sizes.1, width as usize, radii, from_bottom, seconds, now);
         self.transition = Some(t);
         self.step_transition(now);
