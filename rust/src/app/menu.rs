@@ -77,7 +77,7 @@ impl<D: Desktop> App<D> {
         let ms = self.frame_ms();
         let Some((panel, due)) = self.closing.as_mut().filter(|(_, due)| *due <= now) else { return };
         *due = next_due(*due, now, ms);
-        match panel.frame(now).filter(|p| p.alpha > 0) {
+        match panel.frame(now) {
             Some(p) => {
                 self.d.set_alpha(Pane::Menu, p.alpha);
                 self.d.show(Pane::Menu, &p.img, p.img.h, Some(p.pos));
@@ -196,6 +196,7 @@ impl<D: Desktop> App<D> {
                 menu.panel.wheel(up);
                 self.draw_menu(now);
             }
+            Event::Release { .. } if menu.panel.turns() => {} // the rows under the mouse just change
             Event::Release { x, y } => {
                 match menu.panel.click(x, y) {
                     None => self.close_menu(), // on its shadow

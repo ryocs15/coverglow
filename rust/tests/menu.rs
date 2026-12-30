@@ -201,3 +201,24 @@ fn a_click_gives_the_action_of_the_row() {
     assert_eq!(panel.click(14 + 60, 14 + 8 + 20), Some(Some(Action::Back)));
     assert_eq!(panel.click(14 + 150, 14 + 8 + 46 + 40), Some(Some(Action::Set("ui", json!("shadcn")))));
 }
+
+#[test]
+fn a_reused_shadow_fits_the_design_and_the_height() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = Config::load(&dir.path().join("config.json"));
+    let c = json!({"look": {"lang": "en"}, "mini": false, "sleep": null, "choice": 0});
+    let screen = Rect { left: 0, top: 0, right: 1920, bottom: 1080 };
+    let new = || Panel::new(FontDirs::system(), 1.5, (100, 100), screen);
+    let mut used = new();
+    for ui in [Ui::Material, Ui::Shadcn, Ui::Neu, Ui::Material] {
+        let look = Look { ui, light: false, accent: None, background: Background::Solid, scale: 1.0, lang: Lang::En };
+        let pal = scheme(&look, (0.4, 0.5));
+        for page in [Page::Main, Page::Language, Page::Main] {
+            let draw = |panel: &mut Panel| {
+                panel.show_page(page);
+                panel.draw(&rows(page, &state(&c, &cfg)), &look, &pal, &mut |_| None, 0.0).img
+            };
+            assert!(draw(&mut used).data == draw(&mut new()).data, "{page:?}");
+        }
+    }
+}

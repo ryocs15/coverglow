@@ -7,8 +7,7 @@ use coverglow::draw::transition::Transition;
 #[test]
 fn transitions_match_pillow() {
     let f = common::fixture("transition");
-    // with other heights Python's card turned see-through
-    for c in f.cases.iter().filter(|c| c["heights"][0] == c["heights"][1]) {
+    for c in &f.cases {
         let int = |v: &serde_json::Value| v.as_u64().unwrap() as usize;
         let num = |v: &serde_json::Value| v.as_f64().unwrap();
         let (old, new): (Rgba, Rgba) = (f.image(&c["old"]), f.image(&c["new"]));

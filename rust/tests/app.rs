@@ -956,6 +956,78 @@ fn the_menu_moves_without_jumps() {
     }
 }
 
+/// The place and opacity of the menu's last picture, and the steps to the next pictures.
+fn menu_steps(t: &mut Test, change: impl FnOnce(&mut Test)) -> ((i32, u8), Vec<(i32, u8)>) {
+    let now = |t: &Test| {
+        let w = t.w();
+        let m = w.menu.as_ref().unwrap();
+        (m.places.last().unwrap().1, *m.alphas.last().unwrap())
+    };
+    let before = now(t);
+    change(t);
+    let mut after = vec![now(t)];
+    for _ in 0..3 {
+        t.pass(0.016);
+        after.push(now(t));
+    }
+    (before, after)
+}
+
+#[test]
+fn an_interrupted_menu_goes_on_from_where_it_is() {
+    let click = |t: &mut Test, row: &str| {
+        let (x, y) = t.app.menu_row(row).unwrap();
+        t.menu_event(Event::Release { x, y });
+    };
+    for y in [100, 1000] {
+        let mut t = start(json!({}), song("S", false));
+        t.pass(1.0);
+        // closed while it opens: no leap to its full size
+        t.event(Event::RightClick { screen: (600, y) });
+        t.pass(0.045);
+        let (before, after) = menu_steps(&mut t, |t| t.menu_event(Event::Key(Key::Escape)));
+        assert!(before.1 < 255, "{before:?}");
+        assert!(after.iter().all(|a| a.0 <= before.0 && a.1 <= before.1), "{before:?} {after:?}");
+        t.pass(1.0);
+
+        // a page chosen while it opens: it goes on becoming solid
+        t.event(Event::RightClick { screen: (600, y) });
+        t.pass(0.045);
+        let (before, after) = menu_steps(&mut t, |t| click(t, "Appearance"));
+        assert!(after[0].1.abs_diff(before.1) < 60 && (after[0].0 - before.0).abs() < 60, "{before:?} {after:?}");
+        t.pass(1.0);
+        assert_eq!(t.w().menu.as_ref().unwrap().alphas.last(), Some(&255));
+
+        // back while a lower page comes, and closed on the way
+        t.menu_event(Event::Key(Key::Escape));
+        t.pass(1.0);
+        click(&mut t, "Language");
+        t.pass(0.045);
+        let (before, after) = menu_steps(&mut t, |t| t.menu_event(Event::Key(Key::Escape)));
+        assert!((after[0].0 - before.0).abs() < 60, "{before:?} {after:?}");
+        assert!(after.is_sorted(), "{after:?}");
+        let (before, after) = menu_steps(&mut t, |t| t.menu_event(Event::Key(Key::Escape)));
+        assert!(after.iter().all(|a| a.0 <= before.0), "{before:?} {after:?}");
+    }
+}
+
+#[test]
+fn a_double_click_chooses_nothing_on_the_new_page() {
+    let mut t = start(json!({}), song("S", false));
+    t.pass(1.0);
+    t.open_menu();
+    for page in ["Widget", "Language"] {
+        let (x, y) = t.app.menu_row(page).unwrap();
+        t.menu_event(Event::Release { x, y });
+        t.pass(0.1);
+        t.menu_event(Event::Release { x, y });
+        assert!(t.menu_open() && !t.cfg("mini").as_bool().unwrap_or(false), "{page}");
+        t.pass(0.5);
+        t.menu_event(Event::Key(Key::Escape));
+        t.pass(0.5);
+    }
+}
+
 #[test]
 fn a_menu_opens_while_the_last_one_fades_out() {
     let mut t = start(json!({}), song("S", false));

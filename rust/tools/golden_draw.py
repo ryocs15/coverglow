@@ -585,7 +585,7 @@ def transition(px):
     from types import SimpleNamespace
     rnd, out, clock = random.Random(10), [], s.time.monotonic
     w, wide = 120, 128   # the card and the whole window
-    for old_h, new_h in ((90, 90), (90, 40), (40, 90)):
+    for old_h, new_h in ((90, 90),):   # with other heights the Rust card stays solid on purpose
         a_img, b_img = noise(rnd, wide, 96, "RGBA"), noise(rnd, wide, 96, "RGBA")
         at = px.add(a_img), px.add(b_img)
         for bottom in (False, True):

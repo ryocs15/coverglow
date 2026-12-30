@@ -57,19 +57,19 @@ pub struct Picture {
     pub alpha: u8,
 }
 
-/// The parts of the last drawing, for the pictures of a movement.
+/// The parts of a picture, for the next pictures of a movement.
 struct Drawing {
-    img: Rgba,
     /// Card and shadow.
     back: Rgba,
     /// The rows that are visible.
     page: Rgba,
     pos: (i32, i32),
+    alpha: u8,
 }
 
 enum Kind {
     Open,
-    /// From another page, whose rows leave to this side (1: left, -1: right).
+    /// From what was shown, whose rows leave to this side (1: left, -1: right).
     Turn(Drawing, f64),
     Close,
 }
@@ -136,7 +136,13 @@ pub struct Panel {
     painter: Painter,
     /// Sliding choices: from, to, since.
     slides: HashMap<(Page, usize), (f64, f64, f64)>,
+    /// The blurred shadows, by the height of the page.
+    shadows: HashMap<u64, Rgba>,
+    /// The last drawing: the whole picture and its parts.
+    still: Rgba,
     last: Option<Drawing>,
+    /// What a movement showed last, where the next one goes on.
+    shown: Option<Drawing>,
     movement: Option<Movement>,
 }
 
@@ -201,7 +207,10 @@ impl Panel {
             icons: HashMap::new(),
             painter: Painter::new(Style::new(Ui::Material, dpi)),
             slides: HashMap::new(),
+            shadows: HashMap::new(),
+            still: Rgba::new(0, 0, [0; 4]),
             last: None,
+            shown: None,
             movement: None,
             dirs,
         }
@@ -246,7 +255,7 @@ impl Panel {
 
     /// Like show_page, or back (None).
     pub fn turn(&mut self, page: Option<Page>) {
-        let old = self.last.take();
+        let old = self.shown.take().or(self.last.take());
         match page {
             Some(page) => self.show_page(page),
             None => _ = self.back(),
@@ -256,6 +265,7 @@ impl Panel {
     }
 
     pub fn close(&mut self) {
+        self.last = self.shown.take().or(self.last.take());
         self.movement = Some(Movement::new(Kind::Close));
     }
 
@@ -263,29 +273,33 @@ impl Panel {
         self.movement.is_some()
     }
 
-    /// The picture for this moment, without drawing the rows again.
+    /// Is the page just changing?
+    pub fn turns(&self) -> bool {
+        matches!(self.movement, Some(Movement { kind: Kind::Turn(..), .. }))
+    }
+
+    /// The picture for this moment, without drawing the rows again; None once it is closed.
     pub fn frame(&mut self, now: f64) -> Option<Picture> {
         let last = self.last.as_ref()?;
-        let done = |img: &Rgba, alpha| Picture { img: img.clone(), pos: last.pos, moving: false, alpha };
-        let Some(m) = &mut self.movement else { return Some(done(&last.img, 255)) };
-        let t = m.progress(now);
-        if t >= 1.0 {
-            let alpha = if matches!(m.kind, Kind::Close) { 0 } else { 255 };
-            self.movement = None;
-            return Some(done(&last.img, alpha));
-        }
+        let t = self.movement.as_mut().map_or(1.0, |m| m.progress(now));
+        let Some(m) = self.movement.as_ref().filter(|_| t < 1.0) else {
+            self.shown = None;
+            let closed = matches!(self.movement.take(), Some(Movement { kind: Kind::Close, .. }));
+            return (!closed).then(|| Picture { img: self.still.clone(), pos: last.pos, moving: false, alpha: 255 });
+        };
         let e = 1.0 - (1.0 - t).powi(3);
         let full = last.back.h as f64;
         let bottom = last.pos.1 as f64 + full;
         let up = self.place.is_some_and(|p| p.up.is_some());
+        let solid = |from: f64| from + (255.0 - from) * (t * 2.0).min(1.0);
         // height, bottom edge if it opened upward, opacity
         let (h, bottom, alpha) = match &m.kind {
-            Kind::Open => (full * (0.6 + 0.4 * e), bottom, (t * 2.0).min(1.0)),
+            Kind::Open => (full * (0.6 + 0.4 * e), bottom, solid(0.0)),
             Kind::Turn(old, _) => {
                 let (from, was) = (old.back.h as f64, old.pos.1 as f64 + old.back.h as f64);
-                (from + (full - from) * e, was + (bottom - was) * e, 1.0)
+                (from + (full - from) * e, was + (bottom - was) * e, solid(old.alpha as f64))
             }
-            Kind::Close => (full * (1.0 - 0.12 * e), bottom, 1.0 - t),
+            Kind::Close => (full * (1.0 - 0.12 * e), bottom, last.alpha as f64 * (1.0 - t)),
         };
         let h = py_round(h) as usize;
         let top = match &m.kind {
@@ -314,9 +328,12 @@ impl Panel {
                 &last.back
             }
         };
-        let mut img = with_height(back, h, edge);
+        let back = with_height(back, h, edge);
+        let mut img = back.clone();
         img.composite(&rows, margin, margin);
-        Some(Picture { img, pos: (last.pos.0, top), moving: false, alpha: py_round(alpha * 255.0) as u8 })
+        let (pos, alpha) = ((last.pos.0, top), py_round(alpha) as u8);
+        self.shown = Some(Drawing { back, page: rows, pos, alpha });
+        Some(Picture { img, pos, moving: false, alpha })
     }
 
     // ---- mouse
@@ -404,6 +421,7 @@ impl Panel {
             self.drawn_for = Some((look.ui, look.scale));
             self.painter = Painter::new(Style::new(look.ui, look.scale));
             self.fonts = fonts(&self.dirs, look.ui, self.s);
+            self.shadows.clear();
         }
         let total = 16.0 + rows.iter().map(height).sum::<f64>();
         self.vh = total.min(self.max_h);
@@ -451,8 +469,9 @@ impl Panel {
             let bar = self.rect(M + PW - 6.0, M + from + 4.0, M + PW - 3.0, M + from + long - 4.0, 1.5);
             self.painter.rr(&mut img, bar, pal["on_surface"], 70);
         }
-        self.last = Some(Drawing { img, back, page: part, pos });
-        let picture = self.frame(now).expect("it was just drawn");
+        self.still = img;
+        self.last = Some(Drawing { back, page: part, pos, alpha: 255 });
+        let picture = self.frame(now).expect("a closing menu isn't drawn");
         Picture { moving: page.moving, ..picture }
     }
 
@@ -484,11 +503,16 @@ impl Panel {
     /// Shadow and card.
     fn background(&mut self, card: &Card) -> Rgba {
         let (w, h) = (py_round(self.x(PW + 2.0 * M)) as usize, py_round(self.x(self.vh + 2.0 * M)) as usize);
-        let mut shadow = Rgba::new(w, h, [0; 4]);
         let panel = self.rect(M, M, M + PW, M + self.vh, 18.0);
-        self.painter.rr(&mut shadow, panel.moved(0.0, self.x(3.0)), [0; 3], 110);
-        let mut img = Rgba::new(w, h, [0; 4]);
-        img.composite(&gaussian_blur(&shadow, self.x(7.0) as f32), 0, 0);
+        let (s, painter) = (self.s, &mut self.painter);
+        let shadow = self.shadows.entry(self.vh.to_bits()).or_insert_with(|| {
+            let mut shadow = Rgba::new(w, h, [0; 4]);
+            painter.rr(&mut shadow, panel.moved(0.0, 3.0 * s), [0; 3], 110);
+            let mut img = Rgba::new(w, h, [0; 4]);
+            img.composite(&gaussian_blur(&shadow, (7.0 * s) as f32), 0, 0);
+            img
+        });
+        let mut img = shadow.clone();
         if card.behind.is_some() {
             card.draw(&mut self.painter, &mut img, panel);
         } else if card.look.ui == Ui::Shadcn {
