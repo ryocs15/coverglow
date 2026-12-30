@@ -46,6 +46,8 @@ struct Alarm {
     /// Since when the music gets louder, and to what; None: Spotify is still starting.
     rising: Option<(f64, f64)>,
     give_up: f64,
+    /// When to press play (again) while Spotify has no volume.
+    press_play: f64,
 }
 
 #[derive(Default)]
@@ -253,7 +255,7 @@ impl Sound {
             if !p.ok {
                 s.open_spotify();
             }
-            self.alarm = Some(Alarm { rising: None, give_up: now + 90.0 });
+            self.alarm = Some(Alarm { rising: None, give_up: now + 90.0, press_play: now });
         }
         let Some(a) = &mut self.alarm else { return due };
         if let Some((since, to)) = a.rising {
@@ -280,6 +282,10 @@ impl Sound {
             if !p.playing {
                 s.play();
             }
+        } else if p.ok && !p.playing && now >= a.press_play {
+            // it may get a volume only by playing
+            a.press_play = now + 5.0;
+            s.play();
         }
         due
     }

@@ -189,6 +189,28 @@ fn the_alarm_rings_once_a_day() {
     assert!(ring(at("08:00", 6), 86460.0));
 }
 
+/// Windows lists a program's volume only once it has played something.
+#[test]
+fn the_alarm_starts_a_spotify_without_a_volume() {
+    let cfg = config(json!({"alarm": {"on": true, "time": "12:00"}}));
+    let (mut sound, mut s) = (Sound::new(&cfg), speaker(0.8, 0.0));
+    let paused = Playback { playing: false, shown_playing: false, ..ON };
+    s.there = false;
+    assert!(sound.tick(0.0, &noon(), GONE, &cfg, &mut s));
+    assert_eq!(s.sent, ["open"]);
+    for i in 1..=10 {
+        sound.tick(i as f64 * 0.4, &noon(), paused, &cfg, &mut s);
+    }
+    assert_eq!(s.sent, ["open", "play"]); // not with every look
+    sound.tick(6.0, &noon(), paused, &cfg, &mut s);
+    assert_eq!(s.sent, ["open", "play", "play"]); // it wasn't ready for the first one
+    s.there = true;
+    sound.tick(6.4, &noon(), ON, &cfg, &mut s);
+    assert_eq!(s.v, 0.02);
+    sound.tick(67.0, &noon(), ON, &cfg, &mut s);
+    assert_eq!((s.v, s.sent.len(), sound.busy()), (0.8, 3, false));
+}
+
 const GONE: Playback = Playback { ok: false, playing: false, shown_playing: false };
 
 /// Spotify closes for a while, then it is there again as Windows left it.

@@ -617,8 +617,10 @@ impl<D: Desktop> App<D> {
             repeat: Some(st.repeat),
         };
         let cover = st.art_changed.then(|| st.art.as_ref().map(|c| c.as_slice()));
-        save_last(&self.paths, &last, cover);
-        self.player.last = Some(last);
+        if cover.is_some() || self.player.last.as_ref() != Some(&last) {
+            save_last(&self.paths, &last, cover);
+            self.player.last = Some(last);
+        }
         self.last_saved = now;
     }
 

@@ -463,48 +463,6 @@ def widget(px):
     return out
 
 
-def sheet(folder):
-    """target/parity/sheet.png: Python, Rust and their difference (x16) for the states the example
-    'render' wrote to folder; and how long Python takes to draw them."""
-    with open(os.path.join(OUT, "widget.json"), encoding="utf-8") as f:
-        cases = json.load(f)
-    with open(os.path.join(OUT, "widget.bin"), "rb") as f:
-        data = f.read()
-
-    def stored(v, mode="RGBA"):
-        return Image.frombytes(mode, (v["w"], v["h"]), data[v["at"]:v["at"] + v["w"] * v["h"] * v["n"]])
-    app, times, rows, worst = WidgetApp(), [], [], 0
-    for name in sorted(os.listdir(folder), key=lambda n: int(n.split(".")[0])):
-        c = cases[int(name.split(".")[0])]
-        python = stored(c["out"])
-        python.paste(stored(c["out_strip"]), (0, c["strip_y"]))
-        with open(os.path.join(folder, name), "rb") as f:
-            rust = Image.frombytes("RGBA", python.size, f.read())
-        diff = ImageChops.difference(python, rust)
-        worst = max([worst] + [hi for _lo, hi in diff.getextrema()])
-        rows.append((python, rust, diff.convert("RGB").point(lambda v: min(255, v * 16))))
-        app.set(c["look"], c["view"], c["strip"], stored(c["cover"], "RGB"), stored(c["behind"], "RGB"))
-        for _ in range(12):
-            t0 = time.perf_counter()
-            base, _hits = app.base()
-            base.paste(app.strip(base), (0, app.a.sy0))
-            times.append(time.perf_counter() - t0)
-    app.a.root.destroy()
-    w, h = rows[0][0].size
-    out = Image.new("RGB", (3 * (w + 12) + 12, len(rows) * (h + 6) + 40), (92, 98, 110))
-    d, font = ImageDraw.Draw(out), ImageFont.truetype("segoeui.ttf", 18)
-    for i, title in enumerate(("Python 1.4.1", "Rust", "Difference x16")):
-        d.text((14 + i * (w + 12), 8), title, font=font, fill="white")
-    for y, row in enumerate(rows):
-        for x, img in enumerate(row):
-            out.paste(img, (12 + x * (w + 12), 40 + y * (h + 6)), img if img.mode == "RGBA" else None)
-    path = os.path.join(ROOT, "rust", "target", "parity", "sheet.png")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    out.save(path)
-    print(f"Python: {sorted(times)[len(times) // 2] * 1000:.2f} ms for a full redraw (median)")
-    print(f"{len(rows)} states, largest difference {worst}: {path}")
-
-
 ON_LIST_SHEET = {"list_card": ("queue", "recent", "lists", "line 3", "connect", "shadcn light=False solid", "neu light=True lyrics"),
                  "stats_card": ("period 7", "period all", "neu light=False solid", "shadcn light=True hours")}
 
@@ -1399,8 +1357,8 @@ def dialogs(px):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] in (["sheet"], ["lists"]):
-        {"sheet": sheet, "lists": lists}[sys.argv[1]](sys.argv[2])
+    if sys.argv[1:2] == ["lists"]:
+        lists(sys.argv[2])
         sys.exit()
     os.makedirs(OUT, exist_ok=True)
     for name in sys.argv[1:] or PARTS:

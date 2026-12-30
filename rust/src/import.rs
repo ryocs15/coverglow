@@ -73,17 +73,16 @@ pub fn import_spotify_history(paths: &[PathBuf], out: &Path) -> io::Result<Optio
     let mut file = ImportFile { version: 3, ..Default::default() };
     let mut seen = HashSet::new();
     let (mut n, mut total) = (0, 0.0);
-    for record in records(paths)? {
-        let Some(p) = play(&record)? else { continue };
+    for p in plays(paths)? {
         // if account data + extended history are picked together the same play arrives twice;
         // it has the same length in both
         let minute = p.when.format("%Y-%m-%d %H:%M").to_string();
-        if !seen.insert((minute, p.title.to_string(), p.artist.to_string(), p.ms.to_bits())) {
+        if !seen.insert((minute, p.title.clone(), p.artist.clone(), p.ms.to_bits())) {
             continue;
         }
         let local = local_time(p.when);
         let sec = p.ms / 1000.0;
-        let (a, t) = file.track_no(p.title, p.artist);
+        let (a, t) = file.track_no(&p.title, &p.artist);
         let d = file.days.entry(local.format("%Y-%m-%d").to_string()).or_default();
         d.s += sec;
         *d.h.entry(local.hour().to_string()).or_default() += sec;
@@ -115,12 +114,14 @@ pub fn import_spotify_history(paths: &[PathBuf], out: &Path) -> io::Result<Optio
     Ok(Some(summary))
 }
 
-/// All entries of the chosen files; from a zip only its listening history.
-fn records(paths: &[PathBuf]) -> io::Result<Vec<Value>> {
+/// The music in the chosen files; from a zip only its listening history.
+fn plays(paths: &[PathBuf]) -> io::Result<Vec<Play>> {
     let mut out = Vec::new();
     let mut add = |bytes: &[u8]| -> io::Result<()> {
         if let Value::Array(items) = parse_json(bytes)? {
-            out.extend(items);
+            for item in &items {
+                out.extend(play(item)?); // not the whole entry: there can be 200,000
+            }
         }
         Ok(())
     };
@@ -163,15 +164,15 @@ fn local_time(when: DateTime<Utc>) -> NaiveDateTime {
         .unwrap_or_else(|| when.with_timezone(&Local).naive_local())
 }
 
-struct Play<'a> {
-    title: &'a str,
-    artist: &'a str,
+struct Play {
+    title: String,
+    artist: String,
     ms: f64,
     when: DateTime<Utc>,
 }
 
 /// One listen; None for podcasts, audiobooks and incomplete records.
-fn play(r: &Value) -> io::Result<Option<Play<'_>>> {
+fn play(r: &Value) -> io::Result<Option<Play>> {
     let text = |key: &str| r[key].as_str().filter(|s| !s.is_empty());
     let extended = r.get("ts").is_some();
     let (title, artist, ms, stamp) = if extended {
@@ -191,7 +192,7 @@ fn play(r: &Value) -> io::Result<Option<Play<'_>>> {
     } else {
         NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H:%M").map_err(invalid)?.and_utc()
     };
-    Ok(Some(Play { title, artist, ms, when }))
+    Ok(Some(Play { title: title.into(), artist: artist.into(), ms, when }))
 }
 
 /// Keep the days of an earlier import that the new files don't have, or have less of (the

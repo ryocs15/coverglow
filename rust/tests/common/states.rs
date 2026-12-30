@@ -122,9 +122,3 @@ pub fn strip(c: &Value) -> Strip {
         active: s["active"] == true,
     }
 }
-
-/// Shown in the side-by-side picture.
-pub fn on_sheet(c: &Value) -> bool {
-    let l = &c["look"];
-    l["scale"] == 1.0 && l["bg"] != "clear" && c["view"]["hover"] == "next" && c["view"]["shuffle"] == true
-}

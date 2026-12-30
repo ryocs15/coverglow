@@ -764,6 +764,19 @@ fn spotify_closing_and_coming_back() {
 }
 
 #[test]
+fn a_paused_song_is_saved_once() {
+    let mut t = start(json!({}), song("Tidal Lines", false));
+    t.pass(1.0);
+    let file = t.dir.path().join("last_track.json");
+    std::fs::remove_file(&file).unwrap();
+    t.pass(60.0);
+    assert!(!file.exists());
+    t.set().st = song("Tidal Lines", true); // it goes on: the place in the song is kept
+    t.pass(12.0);
+    assert!(file.exists());
+}
+
+#[test]
 fn a_song_without_anything_does_not_crash() {
     let nothing = TrackState { ok: true, art_changed: true, playing: true, pos: 5.0, ..TrackState::default() };
     let mut t = start(json!({}), nothing);
