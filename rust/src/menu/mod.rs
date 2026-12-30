@@ -378,6 +378,8 @@ fn notifications_page(s: &MenuState) -> Vec<Row> {
     vec![
         s.header("mh_toast"),
         s.toggle("m_notify", "notify"),
+        only_if(notify, s.toggle("m_tgames", "toast_games")),
+        only_if(notify && s.connected, s.toggle("m_tnext", "toast_next")),
         only_if(notify, s.setting("m_tpos", "toast_pos", corners.map(|(v, name)| (json!(v), name.into())).to_vec())),
         only_if(notify, s.setting("m_tsecs", "toast_secs", seconds.to_vec())),
         only_if(notify, s.toggle("m_topen", "toast_open")),

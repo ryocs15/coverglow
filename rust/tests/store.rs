@@ -15,8 +15,8 @@ fn cache_names_are_safe() {
     let p = cache_file(Path::new("c"), "lyrics", "a/b:c?\"d");
     let name = p.file_name().unwrap().to_str().unwrap();
     assert!(name.len() == 20 && name.chars().all(|c| "0123456789abcdef".contains(c)), "{name}");
-    // the same names as Python (sha1("abc")), so the cache of 1.4.1 is still used
-    assert!(cache_file(Path::new("c"), "covers", "abc").ends_with("covers/a9993e364706816aba3e"));
+    // SHA-256 of "abc": other names would leave the files of the last version behind
+    assert!(cache_file(Path::new("c"), "covers", "abc").ends_with("covers/ba7816bf8f01cfea4141"));
 }
 
 #[test]

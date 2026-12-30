@@ -160,7 +160,7 @@ fn set_defaults(cfg: &Config) {
         "scale": 0.85, "queue_rows": 3, "mode": "desktop", "theme": "system", "opacity": 100, "wave": true,
         "show_queue": true, "queue_collapsed": false, "locked": false, "hover_opaque": true,
         "idle_opacity": 60, "mini": false, "hotkeys": alone, "notify": true, "toast_pos": "br",
-        "toast_secs": 3.5, "toast_open": true, "list_tab": "queue", "accent": "auto", "bg": "solid",
+        "toast_secs": 3.5, "toast_open": true, "toast_games": true, "toast_next": false, "list_tab": "queue", "accent": "auto", "bg": "solid",
         "fps": 60, "ui": "material", "memory": true, "startup": true, "react": true, "duck": alone,
         "osd": true, "duck_apps": ["discord.exe"], "duck_level": 30, "lyrics_off": {},
         "alarm": {"on": false, "time": "08:00"}, "stats_period": "7", "stats_list": "artists",
@@ -553,6 +553,7 @@ impl<D: Desktop> App<D> {
         self.feed_lists(now, playing);
         self.remember_song(now, pos, end);
         self.toast_song(now);
+        self.toast_next_song(now, playing, pos, end);
         self.follow_login(now);
         self.follow_question(now);
         self.follow_import(now);

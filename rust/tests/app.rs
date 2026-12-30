@@ -873,6 +873,7 @@ fn each_setting_of_the_menu_takes_effect() {
         ("", "Lock position", "locked", json!(true)),
         ("", "Wavy progress bar", "wave", json!(false)),
         ("Notifications", "↖", "toast_pos", json!("tl")),
+        ("", "Show in games", "toast_games", json!(false)),
     ];
     for (page, row, key, value) in rows {
         if !page.is_empty() {
@@ -1228,6 +1229,20 @@ impl Test {
         self.w().toast.as_ref().map_or((false, 0), |t| (t.alpha > 0, t.drawn))
     }
 
+    fn on_toast(&mut self, e: Event) {
+        self.app.event(Pane::Toast, e, self.now);
+    }
+
+    /// The mouse goes to a place on the toast.
+    fn hover_toast(&mut self, (x, y): (i32, i32)) {
+        self.set().under_mouse = Some(Pane::Toast);
+        self.on_toast(Event::Move { x, y, screen: (0, 0) });
+    }
+
+    fn click_toast(&mut self, (x, y): (i32, i32)) {
+        self.on_toast(Event::Press { x, y, screen: (0, 0) });
+    }
+
     fn toast_event(&mut self, x: i32) {
         self.app.event(Pane::Toast, Event::Press { x, y: 40, screen: (0, 0) }, self.now);
     }
@@ -1269,6 +1284,59 @@ fn a_toast_comes_for_a_new_song_only() {
 }
 
 #[test]
+fn a_visible_toast_is_renewed_in_place() {
+    let mut t = start(json!({"osd": true}), song("S", true));
+    t.pass(1.0);
+    t.event(Event::Shortcut(Shortcut::Louder));
+    t.pass(0.7);
+    let at = t.w().toast.as_ref().unwrap().at;
+    t.event(Event::Shortcut(Shortcut::Louder));
+    assert_eq!(t.w().toast.as_ref().unwrap().at, at);
+}
+
+#[test]
+fn no_song_toast_while_the_widget_is_in_view() {
+    let mut t = start(json!({}), song("First", true));
+    t.pass(1.0);
+    t.set().desktop_in_front = true;
+    t.next_song("Second");
+    t.pass(1.0);
+    assert_eq!(t.toast(), (false, 0));
+    t.set().fullscreen = Some(GAME);
+    t.next_song("Third");
+    t.pass(1.0);
+    assert_eq!(t.toast(), (true, 1));
+}
+
+#[test]
+fn a_song_toast_follows_play_and_pause() {
+    let mut t = start(json!({}), song("First", true));
+    t.pass(1.0);
+    t.next_song("Second");
+    t.pass(1.0);
+    t.set().st.playing = false;
+    t.pass(1.0);
+    assert_eq!(t.toast(), (true, 2));
+    t.pass(1.0);
+    assert_eq!(t.toast(), (true, 2)); // drawn once for it
+}
+
+#[test]
+fn a_new_song_leaves_a_message_that_comes_once() {
+    let mut t = with_memory(true);
+    t.pass(9.0);
+    let before = t.toast();
+    assert!(before.0);
+    t.next_song("Second");
+    t.pass(1.0);
+    assert_eq!(t.toast(), before);
+    t.pass(10.0);
+    t.next_song("Third");
+    t.pass(1.0);
+    assert_eq!(t.toast(), (true, before.1 + 1));
+}
+
+#[test]
 fn hovering_keeps_the_toast() {
     let mut t = start(json!({"toast_secs": 2}), song("First", true));
     t.pass(1.0);
@@ -1304,6 +1372,273 @@ fn the_toasts_buttons_work() {
         t.pass(0.6);
         assert_eq!((t.w().opened.len(), t.toast().0), (times, false));
     }
+}
+
+/// Places on the toast of a song: its buttons with a heart, and beside them.
+const HEART: (i32, i32) = (100, 64);
+const PREV: (i32, i32) = (136, 64);
+const PAUSE: (i32, i32) = (172, 64);
+const TITLE: (i32, i32) = (150, 30);
+
+fn with_song_toast(settings: Value) -> Test {
+    let mut t = start(settings, song("First", true));
+    t.pass(1.0);
+    t.next_song("Second");
+    t.pass(1.0);
+    assert_eq!(t.toast(), (true, 1));
+    t
+}
+
+#[test]
+fn the_toasts_hover_buttons_work() {
+    let (mut t, net) = online(json!({"show_queue": false}), song("First", true));
+    t.pass(1.0);
+    t.next_song("S");
+    t.pass(1.0);
+    t.hover_toast(HEART);
+    t.wait("the like state", |t| t.app.liked());
+    t.click_toast(HEART);
+    t.wait("the request", |_| asked(&net, Method::Delete, "/me/library").len() == 1);
+    for at in [PREV, PAUSE] {
+        t.hover_toast(at);
+        t.click_toast(at);
+    }
+    t.pass(1.0);
+    assert_eq!(t.w().commands, [Command::Prev, Command::Toggle]);
+    assert!(t.toast().0 && t.w().opened.is_empty());
+}
+
+#[test]
+fn the_toast_shows_its_buttons_under_the_mouse() {
+    let mut t = with_song_toast(json!({}));
+    t.hover_toast(TITLE);
+    assert!(t.toast().1 == 2 && !t.w().hand);
+    t.hover_toast(PREV);
+    assert!(t.toast().1 == 3 && t.w().hand);
+    t.hover_toast((PREV.0 + 1, PREV.1));
+    assert_eq!(t.toast().1, 3);
+    t.set().under_mouse = None;
+    t.on_toast(Event::Leave);
+    assert!(t.toast().1 == 4 && !t.w().hand);
+}
+
+#[test]
+fn a_still_mouse_shows_the_buttons() {
+    let mut t = with_song_toast(json!({}));
+    t.set().under_mouse = Some(Pane::Toast);
+    t.pass(0.3);
+    assert_eq!(t.toast().1, 2);
+    t.set().under_mouse = None; // and Leave got lost
+    t.pass(0.3);
+    assert_eq!(t.toast().1, 3);
+}
+
+#[test]
+fn no_hover_buttons_over_a_game() {
+    let mut t = with_song_toast(json!({}));
+    t.hover_toast(PREV);
+    t.next_song("Third"); // they stay for the next song
+    t.set().under_mouse = Some(Pane::Toast);
+    t.pass(1.0);
+    t.click_toast(HEART);
+    assert_eq!(t.w().commands, [Command::Prev]); // without a login it stands there
+    t.next_song("Fourth");
+    t.set().fullscreen = Some(GAME);
+    t.pass(1.0);
+    let drawn = t.toast().1;
+    t.hover_toast(HEART);
+    t.pass(0.5);
+    t.click_toast(HEART);
+    assert_eq!((t.toast().1, t.w().commands.len()), (drawn, 1));
+    assert!(t.w().opened.is_empty() && t.toast().0); // a click beside the skip button does nothing
+}
+
+#[test]
+fn a_game_that_starts_under_a_toast_gets_the_mouse() {
+    let mut t = with_song_toast(json!({}));
+    t.hover_toast(HEART);
+    t.set().under_mouse = Some(Pane::Toast);
+    t.set().fullscreen = Some(GAME);
+    t.pass(0.5);
+    assert!(t.w().toast.as_ref().unwrap().through);
+    t.click_toast(HEART);
+    assert!(t.w().commands.is_empty());
+    t.pass(6.0);
+    assert!(!t.toast().0); // the mouse doesn't hold it there
+}
+
+#[test]
+fn the_next_song_waits_while_the_mouse_is_on_the_toast() {
+    let mut t = before_the_end(json!({"toast_secs": 60}));
+    t.next_song("Other");
+    t.pass(1.0);
+    t.next_song("S");
+    t.pass(1.0);
+    t.hover_toast(PAUSE);
+    t.set().under_mouse = Some(Pane::Toast);
+    t.set().st.pos = 191.0;
+    t.pass(1.0);
+    t.click_toast(PAUSE);
+    assert!(t.w().commands == [Command::Toggle] && t.w().opened.is_empty());
+}
+
+#[test]
+fn without_a_login_there_is_no_heart() {
+    let mut t = with_song_toast(json!({}));
+    t.hover_toast(HEART);
+    t.click_toast(HEART);
+    assert_eq!(t.w().commands, [Command::Prev]); // it stands there instead
+    assert!(!t.is_open(Kind::Connect));
+}
+
+#[test]
+fn a_right_click_closes_the_toast() {
+    let mut t = with_song_toast(json!({"osd": true}));
+    for message in [false, true] {
+        if message {
+            t.event(Event::Shortcut(Shortcut::Louder));
+            t.pass(0.5);
+        }
+        assert!(t.toast().0);
+        t.on_toast(Event::RightClick { screen: (0, 0) });
+        t.pass(0.6);
+        assert!(!t.toast().0 && t.w().opened.is_empty());
+    }
+}
+
+#[test]
+fn the_toast_counts_earlier_plays() {
+    let dir = tempfile::tempdir().unwrap();
+    let key = "Second\tNova Harbor";
+    let day = json!({"sec": 300.0, "plays": 3, "artists": {"Nova Harbor": 300.0}, "tracks": {key: 300.0}, "counts": {key: 3}});
+    std::fs::write(dir.path().join("stats.json"), json!({"days": {"2025-01-01": day}}).to_string()).unwrap();
+    let mut t = start_in(dir, json!({}), song("First", true));
+    t.pass(1.0);
+    for (title, artist, plays) in [("Second", "Nova Harbor", 3), ("Second", "Another Band", 0), ("Third", "Nova Harbor", 0)] {
+        t.next_song(title);
+        t.set().st.artist = artist.into();
+        t.pass(1.0);
+        assert!(t.toast().0);
+        assert_eq!(t.app.toast_plays().unwrap_or(0), plays);
+    }
+}
+
+#[test]
+fn song_toasts_can_be_off_in_games() {
+    let mut t = start(json!({"toast_games": false, "osd": true}), song("First", true));
+    t.pass(1.0);
+    t.set().fullscreen = Some(GAME);
+    t.next_song("Second");
+    t.pass(1.0);
+    assert!(!t.toast().0);
+    t.event(Event::Shortcut(Shortcut::Louder)); // this one was asked for
+    t.pass(0.5);
+    assert!(t.toast().0);
+    t.pass(3.0);
+    t.set().fullscreen = None;
+    t.next_song("Third");
+    t.pass(1.0);
+    assert!(t.toast().0);
+}
+
+/// "S" is playing, Spotify's queue is known, and the next song may be shown early.
+fn before_the_end(settings: Value) -> Test {
+    let mut all = json!({"show_queue": false, "toast_next": true});
+    all.as_object_mut().unwrap().extend(settings.as_object().unwrap().clone());
+    let slow_cover = |r: &Request| {
+        if r.url.contains("scdn.co/red") {
+            std::thread::sleep(std::time::Duration::from_millis(150));
+        }
+        spotify(r)
+    };
+    let (mut t, _) = online_with(slow_cover, all, song("S", true));
+    t.set().under_mouse = None;
+    t.wait("the queue", |t| t.app.liked()); // the like state is asked for after it
+    t
+}
+
+#[test]
+fn showing_the_next_song_needs_a_login() {
+    for login in [false, true] {
+        let mut t = if login { online(json!({}), song("S", true)).0 } else { start(json!({}), song("S", true)) };
+        t.pass(1.0);
+        t.open_menu();
+        t.choose("Notifications");
+        assert_eq!(t.app.menu_row("Show the next song early").is_some(), login); // grey rows can't be clicked
+    }
+}
+
+#[test]
+fn whether_the_next_song_shows_is_decided_once() {
+    let mut t = before_the_end(json!({}));
+    t.set().desktop_in_front = true;
+    t.set().st.pos = 191.0;
+    t.pass(1.0);
+    t.set().desktop_in_front = false;
+    t.pass(1.0);
+    assert!(!t.toast().0);
+}
+
+#[test]
+fn the_next_song_is_shown_early() {
+    let mut t = before_the_end(json!({}));
+    t.set().st.pos = 189.0;
+    t.pass(1.0);
+    assert!(!t.toast().0);
+    t.set().st.pos = 191.0;
+    t.pass(0.5);
+    assert!(t.toast().0);
+    t.pass(6.0);
+    assert!(!t.toast().0);
+    t.set().st.pos = 100.0; // back, and again to the end
+    t.pass(1.0);
+    t.set().st.pos = 191.0;
+    t.pass(1.0);
+    assert!(!t.toast().0);
+}
+
+#[test]
+fn no_next_song_when_it_makes_no_sense() {
+    type Change = fn(&mut World);
+    let cases: [(&str, Value, Change); 8] = [
+        ("off", json!({"toast_next": false}), |_| {}),
+        ("paused", json!({}), |w| w.st.playing = false),
+        ("this song again", json!({}), |w| w.st.repeat = 1),
+        ("too short", json!({}), |w| (w.st.pos, w.st.end) = (16.0, 25.0)),
+        ("too late", json!({}), |w| w.st.pos = 198.0),
+        ("the queue of another song", json!({}), |w| w.st.title = "T".into()),
+        ("the widget is in view", json!({}), |w| w.desktop_in_front = true),
+        ("a game", json!({"toast_games": false}), |w| w.fullscreen = Some(GAME)),
+    ];
+    for (why, settings, change) in cases {
+        let mut t = before_the_end(settings);
+        t.set().st.pos = 191.0;
+        change(&mut t.set());
+        t.pass(1.0);
+        assert!(!t.toast().0, "{why}");
+    }
+    // the saved queue of the last run
+    let t = before_the_end(json!({}));
+    let mut t = start_in(t.dir, json!({"toast_next": true}), song("S", true));
+    t.set().under_mouse = None;
+    t.set().st.pos = 191.0;
+    t.pass(1.0);
+    assert!(!t.toast().0);
+}
+
+#[test]
+fn the_next_toast_has_only_the_skip_button() {
+    let mut t = before_the_end(json!({}));
+    t.set().st.pos = 191.0;
+    t.pass(0.5);
+    t.wait("its cover", |t| t.toast().1 == 2); // it came later
+    t.hover_toast(PREV);
+    t.pass(1.0);
+    assert_eq!(t.toast().1, 2);
+    t.click_toast((310, 40));
+    t.click_toast(HEART);
+    assert_eq!(t.w().commands, [Command::Next]);
+    assert_eq!(t.w().opened.len(), 1); // like anywhere on a song's toast
 }
 
 #[test]
@@ -1432,6 +1767,7 @@ fn a_shortcut_shows_what_it_did() {
     assert!(!shown(json!({"osd": true, "mode": "top"}), false, false, false, Shortcut::Louder));
     assert!(!shown(json!({"osd": false}), false, false, false, Shortcut::Louder));
     assert!(!shown(on(), false, false, false, Shortcut::Next)); // the new song's toast says it
+    assert!(shown(on(), false, false, false, Shortcut::Prev)); // it may only start the same song again
     assert!(shown(json!({"osd": true, "notify": false}), false, false, false, Shortcut::Next));
 }
 
@@ -2207,6 +2543,18 @@ fn the_recap_fits_on_a_small_screen() {
     t.click_on(Hit::Recap);
     let (_, high) = t.w().dialogs[&Kind::Recap].size;
     assert!((600..=728 - 39).contains(&high), "{high}, and the title bar on top"); // 31 and the edges
+}
+
+#[test]
+fn the_history_search_fits_on_a_low_screen() {
+    for ui in ["material", "shadcn", "neu"] {
+        let mut t = start(json!({"ui": ui}), TrackState::default());
+        t.set().monitors[0].work = Rect { left: 0, top: 0, right: 1366, bottom: 600 };
+        t.open_menu();
+        t.choose("Search history…");
+        let (_, high) = t.w().dialogs[&Kind::History].size;
+        assert!((450..=600 - 39).contains(&high), "{ui}: {high}, and the title bar on top"); // 31 and the edges
+    }
 }
 
 #[test]

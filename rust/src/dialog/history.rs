@@ -23,8 +23,9 @@ enum Spot {
 const FIELD: f64 = 740.0;
 /// Its rows stand this much further in than its heading.
 const INDENT: f64 = 14.0;
-/// Rows in view.
+/// Rows in view, and the fewest on a low screen.
 const ROWS: usize = 14;
+const FEWEST: usize = 3;
 /// The first column takes what the window has left.
 const COLUMNS: [f64; 6] = [330.0, 90.0, 64.0, 50.0, 112.0, 112.0];
 const BAR: f64 = 14.0;
@@ -49,6 +50,8 @@ struct Row {
 #[derive(Default)]
 struct Table {
     rows: Vec<Row>,
+    /// How many are in view.
+    shown: usize,
     top: usize,
     chosen: Option<usize>,
     area: Area,
@@ -60,7 +63,7 @@ struct Table {
 
 impl Table {
     fn last_top(&self) -> usize {
-        self.rows.len().saturating_sub(ROWS)
+        self.rows.len().saturating_sub(self.shown)
     }
 
     fn scroll(&mut self, by: isize) {
@@ -69,7 +72,7 @@ impl Table {
 
     fn choose(&mut self, i: usize) {
         self.chosen = Some(i);
-        self.top = self.top.clamp((i + 1).saturating_sub(ROWS), i);
+        self.top = self.top.clamp((i + 1).saturating_sub(self.shown), i);
     }
 
     fn step(&mut self, by: isize) {
@@ -91,7 +94,7 @@ impl Table {
             return None;
         }
         let [_, y0, _, y1] = self.bar;
-        let high = ((y1 - y0) * ROWS as i32 / self.rows.len() as i32).max(24);
+        let high = ((y1 - y0) * self.shown as i32 / self.rows.len() as i32).max(24);
         Some((y0 + (y1 - y0 - high) * self.top as i32 / last as i32, high))
     }
 
@@ -120,12 +123,12 @@ pub struct HistoryDialog {
 }
 
 impl HistoryDialog {
-    /// empty: there is no listening data at all.
-    pub fn new(look: &Look, pal: Palette, s: f64, index: Index, empty: bool, now: f64) -> HistoryDialog {
+    /// empty: there is no listening data at all. room: how high all of it may be.
+    pub fn new(look: &Look, pal: Palette, s: f64, index: Index, empty: bool, room: i32, now: f64) -> HistoryDialog {
         let mut d = HistoryDialog {
             kit: Kit::new(look, s, pal),
             sheet: Sheet::default(),
-            table: Table::default(),
+            table: Table { shown: ROWS, ..Table::default() },
             lang: look.lang,
             index,
             index_at: now,
@@ -139,6 +142,12 @@ impl HistoryDialog {
             d.status = d.t("hs_empty");
         }
         d.lay_out();
+        let too_high = d.sheet.size.1 as i32 - room;
+        if too_high > 0 {
+            let fewer = (too_high as usize).div_ceil(d.table.row_h as usize);
+            d.table.shown = ROWS.saturating_sub(fewer).max(FEWEST);
+            d.lay_out();
+        }
         d
     }
 
@@ -168,7 +177,7 @@ impl HistoryDialog {
         s.stop(Stop::Table);
         let row_h = kit.px(26.0).max(kit.line((10, true)) + 2);
         let bar = kit.px(BAR);
-        let area = [x, y + heading(kit), x + wide - bar, y + heading(kit) + row_h * ROWS as i32];
+        let area = [x, y + heading(kit), x + wide - bar, y + heading(kit) + row_h * self.table.shown as i32];
         y = area[3] + 10;
 
         let chart = (kit.px(CHART.0), kit.px(CHART.1));
@@ -221,7 +230,7 @@ impl HistoryDialog {
 
     /// Rows in view.
     pub fn in_view(&self) -> Range<usize> {
-        self.table.top..self.table.rows.len().min(self.table.top + ROWS)
+        self.table.top..self.table.rows.len().min(self.table.top + self.table.shown)
     }
 
     pub fn chosen(&self) -> Option<usize> {
@@ -241,12 +250,13 @@ impl HistoryDialog {
     /// An event for the table; None: it is for something else.
     fn table_event(&mut self, e: &Event) -> Option<Outcome> {
         let t = &mut self.table;
+        let page = t.shown as isize;
         let before = (t.top, t.chosen);
         match *e {
             Event::Press { x, y, .. } | Event::DoubleClick { x, y, .. } if inside(t.bar, x, y) => {
                 match t.thumb() {
                     Some((top, high)) if (top..top + high).contains(&y) => t.held = Some(y - top),
-                    Some((top, _)) => t.scroll(if y < top { -(ROWS as isize) } else { ROWS as isize }),
+                    Some((top, _)) => t.scroll(if y < top { -page } else { page }),
                     None => {}
                 }
             }
@@ -263,8 +273,8 @@ impl HistoryDialog {
             Event::Key(key) if self.sheet.focus == Some(Stop::Table) => match key {
                 Key::Up => t.step(-1),
                 Key::Down => t.step(1),
-                Key::PageUp => t.step(-(ROWS as isize)),
-                Key::PageDown => t.step(ROWS as isize),
+                Key::PageUp => t.step(-page),
+                Key::PageDown => t.step(page),
                 _ => return None,
             },
             _ => return None,
@@ -305,7 +315,7 @@ impl HistoryDialog {
             let name = if i == 0 { format!("{name} / {}", t_in(self.lang, "hs_artist", &[])) } else { name.clone() };
             write(kit, img, i, 0, y0 as f64 - high as f64 / 2.0, &name, (9, true), dim);
         }
-        for (n, (i, row)) in t.rows.iter().enumerate().skip(t.top).take(ROWS).enumerate() {
+        for (n, (i, row)) in t.rows.iter().enumerate().skip(t.top).take(t.shown).enumerate() {
             let y = y0 + n as i32 * t.row_h;
             let is_chosen = t.chosen == Some(i);
             if is_chosen {

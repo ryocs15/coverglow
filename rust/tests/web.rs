@@ -635,3 +635,13 @@ fn two_refused_clicks_leave_the_heart_as_it_was() {
         assert_eq!(w.liked_state("Now"), Some(liked));
     }
 }
+
+/// Else the widget is drawn once more for nothing.
+#[test]
+fn without_a_login_nothing_changes_after_the_start() {
+    let dir = tempdir().unwrap();
+    let cfg = Arc::new(Config::load(&dir.path().join("config.json")));
+    let w = Web::start(cfg, FakeHttp::new(|_| dropped()), dir.path().join("cache"));
+    thread::sleep(Duration::from_millis(1500)); // it looks around every second
+    assert_eq!(w.version(), 0);
+}

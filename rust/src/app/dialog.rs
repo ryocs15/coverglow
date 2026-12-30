@@ -171,7 +171,7 @@ impl<D: Desktop> App<D> {
         }
         let ((look, pal), index) = (self.dialog_colors(), self.index());
         let empty = self.stats.file.days.is_empty() && self.lists.imported.is_empty();
-        self.open(Open::History(Box::new(HistoryDialog::new(&look, pal, self.dpi, index, empty, now))), "");
+        self.open(Open::History(Box::new(HistoryDialog::new(&look, pal, self.dpi, index, empty, self.room(), now))), "");
     }
 
     pub(super) fn open_song(&mut self, now: f64) {
@@ -199,6 +199,12 @@ impl<D: Desktop> App<D> {
         self.open(Open::Song(Box::new(d)), "");
     }
 
+    /// How high a window's content may be to fit on every screen, together with its title bar and edges.
+    fn room(&self) -> i32 {
+        let lowest = self.d.monitors().iter().map(|m| m.work.bottom - m.work.top).min().unwrap_or(i32::MAX);
+        lowest - (40.0 * self.dpi) as i32
+    }
+
     pub(super) fn open_recap(&mut self) {
         let Period::Year(year) = self.stats_view().period else { return };
         if self.raised(Kind::Recap) {
@@ -206,10 +212,7 @@ impl<D: Desktop> App<D> {
         }
         let data = year_data(&self.stats.file.days, &self.lists.imported, year);
         let ((look, pal), picture) = (self.dialog_colors(), self.widget.recap(year, &data));
-        // it has to fit on every screen, together with its title bar and edges
-        let lowest = self.d.monitors().iter().map(|m| m.work.bottom - m.work.top).min().unwrap_or(i32::MAX);
-        let room = lowest - (40.0 * self.dpi) as i32;
-        self.open(Open::Recap(RecapDialog::new(&look, pal, self.dpi, year, picture, room)), "");
+        self.open(Open::Recap(RecapDialog::new(&look, pal, self.dpi, year, picture, self.room())), "");
     }
 
     fn recap(&mut self) -> Option<&mut RecapDialog> {

@@ -15,7 +15,7 @@ pub use list::{Body, ListRow, ListView, Tab, Thumb};
 pub use lyrics::LyricsView;
 pub use mini::MINI_H;
 pub use stats::{StatsView, Top};
-pub use toast::{MESSAGE, Message, TOAST, TOAST_NEXT};
+pub use toast::{MESSAGE, Message, SongToast, TOAST, TOAST_NEXT, ToastButtons, ToastLabel, toast_buttons};
 
 use crate::draw::image::{Rgb, Rgba};
 use crate::draw::painter::{Painter, Shape, Style, Ui};

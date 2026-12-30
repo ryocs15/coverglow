@@ -6,14 +6,13 @@ use crate::lang::t;
 use crate::log::log;
 use crate::net::query;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use sha2::{Digest, Sha256};
 use std::io::{ErrorKind, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
-use windows::Win32::Security::Cryptography::{
-    BCRYPT_SHA256_ALG_HANDLE, BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom, BCryptHash,
-};
+use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
 
 /// Registered with the user's Spotify app.
 pub const REDIRECT_URI: &str = "http://127.0.0.1:8888/callback";
@@ -70,12 +69,6 @@ fn random<const N: usize>() -> Option<String> {
     unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.is_ok().then(|| URL_SAFE_NO_PAD.encode(bytes))
 }
 
-fn challenge(verifier: &str) -> Option<String> {
-    let mut hash = [0; 32];
-    // SAFETY: reads and fills the given buffers; 32 bytes is SHA-256's size.
-    unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, verifier.as_bytes(), &mut hash) }.is_ok().then(|| URL_SAFE_NO_PAD.encode(hash))
-}
-
 impl Web {
     /// Start a login; `open` shows its page in the browser. A login still waiting ends.
     pub fn start_login(self: &Arc<Self>, client_id: &str, settings: Settings, open: impl FnOnce(&str) + Send + 'static) {
@@ -116,7 +109,7 @@ impl Web {
         let (Some(verifier), Some(state)) = (random::<48>(), random::<12>()) else {
             return Some(Login::TokenFailed("no random numbers".into()));
         };
-        let Some(challenge) = challenge(&verifier) else { return Some(Login::TokenFailed("no SHA-256".into())) };
+        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let Ok(server) = TcpListener::bind(("127.0.0.1", settings.port)) else { return Some(Login::PortTaken) };
         if server.set_nonblocking(true).is_err() {
             return Some(Login::PortTaken);

@@ -1,5 +1,6 @@
 mod common;
 
+use coverglow::draw::bidi::visual;
 use coverglow::draw::image::Rgba;
 use coverglow::draw::painter::Ui;
 use coverglow::draw::text::{Anchor, FontDirs, IconFont, TextFont, Weight, fit_text, wrap_text};
@@ -31,6 +32,9 @@ fn text_matches_python() {
         }
         let font = &mut fonts.last_mut().unwrap().1;
         let text = c["text"].as_str().unwrap();
+        if text == "مرحبا" {
+            continue; // Python draws it backwards
+        }
         let anchor = match c["anchor"].as_str().unwrap() {
             "la" => Anchor::LA,
             "lm" => Anchor::LM,
@@ -108,6 +112,39 @@ fn hebrew_arabic_and_georgian_are_readable_in_every_design() {
                 assert!(readable(&mut font, letters), "{ui:?} {weight:?} {letters:?}");
             }
         }
+    }
+}
+
+#[test]
+fn hebrew_and_arabic_are_drawn_from_right_to_left() {
+    // what stands on the screen, from left to right
+    for (text, seen) in [
+        ("Song (Live)", "Song (Live)"),
+        ("שלום עולם", "םלוע םולש"),
+        ("Song שלום (Live)", "Song םולש (Live)"),
+        ("שלום (Live) 2019", "2019 (Live) םולש"),
+        ("(שלום)", "(םולש)"),
+        ("שלום 3:45 עולם", "םלוע 3:45 םולש"),
+        ("שלום…", "…םולש"),
+        ("Song · שלום עולם", "Song · םלוע םולש"),
+        ("\u{5E9}\u{5B8}\u{5C1}\u{5DC}\u{5D5}\u{5B9}\u{5DD}", "\u{5DD}\u{5B9}\u{5D5}\u{5DC}\u{5C1}\u{5B8}\u{5E9}"), // vowels go before their letter
+        ("مرحبا", "\u{FE8E}\u{FE92}\u{FEA3}\u{FEAE}\u{FEE3}"),
+        ("سلام", "\u{FEE1}\u{FEFC}\u{FEB3}"), // lam and alef are one sign
+        ("بَب", "\u{FE90}\u{64E}\u{FE91}"),   // a vowel doesn't part two letters
+        ("گچ", "\u{FB7B}\u{FB94}"),           // Persian
+        ("ء", "\u{FE80}"),
+    ] {
+        assert_eq!(visual(text), seen, "{text}");
+    }
+}
+
+/// The mark comes right after a space, which is in the design's own font.
+#[test]
+fn a_mark_after_a_space_is_no_box() {
+    for ui in [Ui::Shadcn, Ui::Neu] {
+        let mut font = TextFont::new(&dirs(), ui, Weight::Regular, 24.0, 1.0);
+        let mut width = |text: &str| font.length(text);
+        assert_eq!(width("\u{628}\u{64C} \u{62C}"), width("\u{628} \u{62C}"), "{ui:?}"); // a mark has no width, a box has
     }
 }
 

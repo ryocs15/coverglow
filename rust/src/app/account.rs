@@ -129,7 +129,7 @@ impl<D: Desktop> App<D> {
         self.cfg.set("memory_day", today.into());
         let Some((title, artist, _)) = song else { return };
         self.cfg.save();
-        let text = self.t("lastyear").to_uppercase();
+        let text = crate::lang::upper(self.look().lang, &self.t("lastyear"));
         let sub = Some(format!("{title} · {artist}"));
         self.say(Message { icon: sign::CALENDAR, text, sub, value: None }, 6.0, None, now);
         self.toast.search = Some(format!("{title} {artist}"));

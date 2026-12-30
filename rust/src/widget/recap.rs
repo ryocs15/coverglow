@@ -6,7 +6,7 @@ use crate::draw::image::Mask;
 use crate::draw::scale::{Filter, resize};
 use crate::draw::text::{Anchor, fit_text};
 use crate::fmt::{fmt_dur, fmt_int};
-use crate::lang::t_in;
+use crate::lang::{t_in, upper};
 use crate::palette::readable;
 use crate::summary::YearData;
 
@@ -41,7 +41,7 @@ impl Widget {
         let write = |img: &mut Rgba, font: &mut TextFont, (x, y): (f64, f64), text: &str, color, anchor| {
             font.draw(img, x * S, y * S, text, color, anchor);
         };
-        let title = t_in(lang, "wr_title", &[("y", &year.to_string())]).to_uppercase();
+        let title = upper(lang, &t_in(lang, "wr_title", &[("y", &year.to_string())]));
         write(&mut img, &mut cap, (X0, 34.0), &title, accent, Anchor::LM);
         write(&mut img, &mut big, (X0, 84.0), &fmt_dur(data.total, lang), on, Anchor::LM);
         let plays = format!("{}  ·  {} {}", t("wr_total"), fmt_int(data.plays as i64, lang), t("wr_plays"));

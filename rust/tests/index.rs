@@ -1,4 +1,4 @@
-use coverglow::index::{Found, Index, norm, song_totals};
+use coverglow::index::{Found, Index, exact_totals, norm, song_totals};
 use coverglow::lang::Lang;
 use coverglow::summary::{Days, year_data};
 use serde_json::{Value, json};
@@ -54,6 +54,7 @@ fn a_song_is_found_under_another_artist_spelling() {
     let sec = |title, artist| song(title, artist).map(|t| t.sec);
     assert_eq!((sec("T", "B, C"), sec("T", "a"), sec("t", "A")), (Some(4.0), Some(5.0), None));
     assert_eq!(song("T", "A").unwrap().best_year(), Some("2026"));
+    assert!(exact_totals(&live, &Days::new(), "T", "a").is_none()); // the toast must not count another song
 }
 
 /// Without making the whole index, which takes long.
@@ -103,4 +104,7 @@ fn how_long_a_large_history_takes() {
     let at = std::time::Instant::now();
     assert!(song_totals(&days, &none, "Song 131", "someone else").is_some());
     println!("one song {:?}", at.elapsed());
+    let at = std::time::Instant::now();
+    assert!(exact_totals(&days, &none, "Never heard", "nobody").is_none());
+    println!("a new song {:?}", at.elapsed());
 }

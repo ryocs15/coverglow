@@ -2,7 +2,7 @@
 
 use crate::log::log;
 use serde_json::Value;
-use sha1::{Digest, Sha1};
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::ffi::OsString;
 use std::fs;
@@ -134,7 +134,7 @@ pub fn set_aside(path: &Path, e: &ReadError) {
 
 /// Path of a cache file; named by a hash, so any title or URL is a safe file name.
 pub fn cache_file(cache: &Path, kind: &str, key: &str) -> PathBuf {
-    let hash = hex::encode(Sha1::digest(key.as_bytes()));
+    let hash = hex::encode(Sha256::digest(key.as_bytes()));
     cache.join(kind).join(&hash[..20])
 }
 

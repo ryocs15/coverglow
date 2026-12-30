@@ -16,12 +16,29 @@ CHANGES = {
     b"""f'%{c["duck_level"]}'""": b"""pct(c["duck_level"])""",
     # Hebrew, Arabic, Georgian and Armenian letters in every design
     b'"seguiemj.ttf", "emoji"),  # emoji\n': b'"seguiemj.ttf", "emoji"),\n    ("segoeui.ttf", "seguisb.ttf", "other"),\n',
+    # an accent the letter's font doesn't have comes from another font
+    b"            if out and unicodedata.combining(ch):": b"""            if out and unicodedata.combining(ch) and cp in (
+                    pcov if out[-1][0] < 0 else font_coverage(FALLBACK_FONTS[out[-1][0]][bool(self.bold)])):""",
     # changing the volume ends the alarm
     b'        self._duck and self._duck.update(orig=None)\n': b'''        self._duck and self._duck.update(orig=None)
         if self._alarm_fade and self._alarm_fade["t0"] is not None:
             self._alarm_fade = None
             self._vol_mark(None)
 ''',
+    # a song's toast: the text is on this colour
+    b"""T("playing"), font=F["status"],
+               fill=readable(P["primary"], P["surface"],""": b"""T("playing"), font=F["status"],
+               fill=readable(P["primary"], P["surface_high"],""",
+    # two more settings for the song's toast
+    '"mh_toast": "Şarkı bildirimi",'.encode(): '"mh_toast": "Şarkı bildirimi", "m_tgames": "Oyunlarda göster", "m_tnext": "Sıradaki şarkıyı önceden göster",'.encode(),
+    b'"mh_toast": "Song notification",': b'"mh_toast": "Song notification", "m_tgames": "Show in games", "m_tnext": "Show the next song early",',
+    b"""                 "set": lambda v: app._set("notify", v)},
+""": b"""                 "set": lambda v: app._set("notify", v)},
+                {"t": "toggle", "id": "t_tgames", "label": T("m_tgames"), "on": c["toast_games"], "disabled": not c["notify"]},
+                {"t": "toggle", "id": "t_tnext", "label": T("m_tnext"), "on": c["toast_next"], "disabled": not (c["notify"] and app.web.connected)},
+""",
+    # a Turkish capital i keeps its dot
+    b'T("wr_title", y=year).upper()': b'(T("wr_title", y=year).replace("i", "\\u0130") if LANG == "tr" else T("wr_title", y=year)).upper()',
 }
 
 

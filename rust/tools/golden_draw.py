@@ -707,7 +707,8 @@ def mini(px):
 def menu(px):
     """Every page of the right-click menu."""
     from types import SimpleNamespace
-    s.APP_VERSION = "2.0.0"
+    with open(os.path.join(ROOT, "rust", "Cargo.toml"), encoding="utf-8") as f:
+        s.APP_VERSION = next(line.split('"')[1] for line in f if line.startswith("version"))
     rnd, app, out, clock = random.Random(14), WidgetApp(), [], s.time.monotonic
     a, pages = app.a, ("main", "look", "widget", "notif", "keys", "duck", "sleep", "alarm", "lang", "share")
     start = [None]   # None: a dev build, where the row is greyed out
@@ -716,11 +717,11 @@ def menu(px):
     work_area = s.MenuPanel._work_area
     real_items, behind = s.MenuPanel.items, {}
     base = {"mode": "desktop", "opacity": 100, "wave": True, "locked": False, "hover_opaque": True, "idle_opacity": 60,
-            "hotkeys": False, "notify": True, "toast_pos": "br", "toast_secs": 3.5, "toast_open": True, "fps": 60,
+            "hotkeys": False, "notify": True, "toast_pos": "br", "toast_secs": 3.5, "toast_open": True, "toast_games": True, "toast_next": False, "fps": 60,
             "memory": True, "react": True, "duck": False, "osd": True, "duck_apps": ["discord.exe"], "duck_level": 30,
             "alarm": {"on": False, "time": "08:00"}, "show_queue": False, "queue_rows": 3, "startup": False}
     other = {"mode": "top", "opacity": 80, "wave": False, "locked": True, "hover_opaque": False, "idle_opacity": 30,
-             "hotkeys": True, "notify": False, "toast_pos": "tl", "toast_secs": 10, "toast_open": False, "fps": 30,
+             "hotkeys": True, "notify": False, "toast_pos": "tl", "toast_secs": 10, "toast_open": False, "toast_games": False, "toast_next": True, "fps": 30,
              "react": False, "duck": True, "osd": False, "duck_apps": ["zoom.exe", "game.exe"], "duck_level": 50,
              "alarm": {"on": True, "time": "06:45"}}
 

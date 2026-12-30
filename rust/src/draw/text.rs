@@ -1,5 +1,6 @@
 //! Text in the design's font, with other fonts filling in the characters it lacks.
 
+use super::bidi::visual;
 use super::ft::Face;
 use super::image::{Image, Mask, Rgba};
 use super::painter::Ui;
@@ -168,11 +169,14 @@ impl TextFont {
         }
         let first = first_script(text);
         let mut out: Vec<Segment> = Vec::new();
-        for c in text.chars() {
-            if matches!(c as u32, 0xFE0E | 0xFE0F | 0x200B | 0x200D) {
-                continue; // invisible joiners
+        for c in visual(text).chars() {
+            if matches!(c as u32, 0xFE0E | 0xFE0F | 0x200B..=0x200F) {
+                continue; // invisible joiners and direction marks
             }
-            if let Some(last) = out.last_mut().filter(|_| canonical_combining_class(c) != 0) {
+            // a mark belongs to the letter before it; from right to left that may be a space in a font without it
+            if canonical_combining_class(c) != 0
+                && let Some(last) = out.last_mut().filter(|last| self.has(last.font, c))
+            {
                 last.text.push(c);
                 continue;
             }

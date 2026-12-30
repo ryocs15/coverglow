@@ -313,7 +313,7 @@ impl<D: Desktop> App<D> {
                 } else {
                     (st.title.clone(), st.artist.clone())
                 };
-                self.show_song_toast(&song, None, now);
+                self.show_song_toast(song, None, now);
             }
             Action::Disconnect => self.lists.web.disconnect(),
             Action::Startup(on) => {

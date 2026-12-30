@@ -14,6 +14,40 @@ pub const TOAST: (f64, f64) = (340.0, 88.0);
 pub const TOAST_NEXT: f64 = TOAST.0 - 56.0;
 pub const MESSAGE: (f64, f64) = (300.0, 60.0);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToastLabel {
+    Playing,
+    Paused,
+    /// The song that comes after this one.
+    Next,
+}
+
+/// The buttons that show while the mouse is on a song's toast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ToastButtons {
+    /// Is the song a liked one? None: no heart.
+    pub like: Option<bool>,
+    pub hover: Option<Hit>,
+}
+
+pub struct SongToast<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub label: ToastLabel,
+    pub plays: Option<u64>,
+    /// The cover for `ToastLabel::Next`; the others show the widget's.
+    pub next_cover: Option<&'a Rgb>,
+    pub buttons: Option<ToastButtons>,
+}
+
+/// Where the buttons of a song's toast are, in logical pixels.
+pub fn toast_buttons(like: bool) -> Vec<HitBox> {
+    let hits = [Hit::Like, Hit::Prev, Hit::Play];
+    let shown = &hits[usize::from(!like)..];
+    let small = shown.iter().zip([100.0, 136.0, 172.0]).map(|(hit, x)| HitBox { hit: *hit, x0: x - 14.0, y0: 50.0, x1: x + 14.0, y1: 78.0 });
+    small.chain([HitBox { hit: Hit::Next, x0: TOAST_NEXT, y0: 0.0, x1: TOAST.0, y1: TOAST.1 }]).collect()
+}
+
 /// A short message: volume, shortcuts, "copied", the alarm.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Message {
@@ -45,11 +79,12 @@ impl Widget {
         self.painter.rr(img, inner, self.pal["surface_high"], 255);
     }
 
-    pub fn track_toast(&mut self, title: &str, artist: &str, size: (usize, usize)) -> Rgba {
+    pub fn track_toast(&mut self, t: &SongToast, size: (usize, usize)) -> Rgba {
         self.in_final_colors(size, |w, img| {
             let (wide, high) = TOAST;
             w.small_card(img, TOAST, 24.0);
-            if let Some(cover) = &w.cover {
+            let cover = if t.label == ToastLabel::Next { t.next_cover } else { w.cover.as_ref() };
+            if let Some(cover) = cover {
                 let art = w.painter.rounded_image(cover, py_round(w.x(64.0)) as usize, w.x(16.0));
                 let at = py_round(w.x(12.0)) as i32;
                 img.composite(&art, at, at);
@@ -57,18 +92,55 @@ impl Widget {
                 w.painter.rr(img, w.rect(12.0, 12.0, 76.0, 76.0, 16.0), w.pal["surface_highest"], 255);
                 w.icon(img, 44.0, 44.0, icon::MUSIC, 26, w.pal["on_surface_variant"]);
             }
+            if t.buttons.is_some_and(|b| b.hover == Some(Hit::Next)) {
+                w.painter.rr(img, w.circle(wide - 30.0, high / 2.0, 18.0), w.pal["on_surface"], 26);
+            }
             w.icon(img, wide - 30.0, high / 2.0, icon::NEXT, 17, w.pal["on_surface_variant"]);
-            let accent = readable(w.pal["primary"], w.pal["surface"], w.pal["on_surface"], 4.5);
+            let accent = readable(w.pal["primary"], w.pal["surface_high"], w.pal["on_surface"], 4.5);
             let (x, room) = (w.x(88.0), w.x(wide - 88.0 - 48.0));
             let (on, var) = (opaque(w.pal["on_surface"]), opaque(w.pal["on_surface_variant"]));
-            let playing = t_in(w.look.lang, "playing", &[]);
-            w.fonts.status.draw(img, x, w.x(24.0), &playing, opaque(accent), Anchor::LM);
+            let status = t_in(w.look.lang, match t.label {
+                ToastLabel::Playing => "playing",
+                ToastLabel::Paused => "paused",
+                ToastLabel::Next => "up_next",
+            }, &[]);
+            w.fonts.status.draw(img, x, w.x(24.0), &status, opaque(accent), Anchor::LM);
             let unknown = t_in(w.look.lang, "unknown", &[]);
-            let title = fit_text(if title.is_empty() { &unknown } else { title }, &mut w.fonts.mini_title, room);
+            let title = fit_text(if t.title.is_empty() { &unknown } else { t.title }, &mut w.fonts.mini_title, room);
             w.fonts.mini_title.draw(img, x, w.x(45.0), &title, on, Anchor::LM);
-            let artist = fit_text(artist, &mut w.fonts.album, room);
+            if let Some(b) = t.buttons {
+                return w.toast_buttons_row(img, b, t.label == ToastLabel::Playing);
+            }
+            // the artist is cut first, so the count can always be read
+            let count = t.plays.filter(|n| *n > 1).map(|n| t_in(w.look.lang, "t_plays", &[("n", &n.to_string())]));
+            let count = count.map_or(String::new(), |c| if t.artist.is_empty() { c } else { format!(" · {c}") });
+            let left = room - w.fonts.album.length(&count);
+            let artist = fit_text(t.artist, &mut w.fonts.album, left);
             w.fonts.album.draw(img, x, w.x(65.0), &artist, var, Anchor::LM);
+            // on its own: in one text with a Hebrew artist it would be turned around
+            let after = x + w.fonts.album.length(&artist);
+            w.fonts.album.draw(img, after, w.x(65.0), &count, var, Anchor::LM);
         })
+    }
+
+    /// Heart, previous and play in the place of the artist.
+    fn toast_buttons_row(&mut self, img: &mut Rgba, b: ToastButtons, playing: bool) {
+        let [accent, dim] = ["primary", "on_surface_variant"].map(|c| self.pal[c]);
+        let accent = readable(accent, self.pal["surface_high"], self.pal["on_surface"], 4.5);
+        for HitBox { hit, x0, y0, x1, y1 } in toast_buttons(b.like.is_some()) {
+            let (sign, color) = match hit {
+                Hit::Like if b.like == Some(true) => (icon::HEART_FULL, accent),
+                Hit::Like => (icon::HEART, dim),
+                Hit::Prev => (icon::PREV, dim),
+                Hit::Play => (if playing { icon::PAUSE } else { icon::PLAY }, dim),
+                _ => continue, // skip is always there
+            };
+            let (x, y) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            if b.hover == Some(hit) {
+                self.painter.rr(img, self.circle(x, y, 14.0), self.pal["on_surface"], 26);
+            }
+            self.icon(img, x, y, sign, 15, color);
+        }
     }
 
     pub fn message_toast(&mut self, m: &Message, size: (usize, usize)) -> Rgba {

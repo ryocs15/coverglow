@@ -1,4 +1,4 @@
-use coverglow::lang::{Lang, current, set_lang, t, t_in, table};
+use coverglow::lang::{Lang, current, set_lang, t, t_in, table, upper};
 
 #[test]
 fn string_tables_have_the_same_keys() {
@@ -7,7 +7,7 @@ fn string_tables_have_the_same_keys() {
     tr.sort();
     en.sort();
     assert_eq!(tr, en);
-    assert_eq!(tr.len(), 260);
+    assert_eq!(tr.len(), 264);
 }
 
 #[test]
@@ -34,4 +34,10 @@ fn every_text_the_app_asks_for_exists() {
     for key in ["sl_hours", "sl_tracks", "sl_artists"] {
         assert!(table(Lang::En).contains_key(key) && table(Lang::Tr).contains_key(key), "{key}");
     }
+}
+
+#[test]
+fn turkish_capitals_keep_their_dot() {
+    assert_eq!(upper(Lang::Tr, "2026 Özeti ılık"), "2026 ÖZETİ ILIK");
+    assert_eq!(upper(Lang::En, "2026 in review"), "2026 IN REVIEW");
 }

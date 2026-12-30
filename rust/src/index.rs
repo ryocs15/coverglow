@@ -81,21 +81,27 @@ fn in_order<'a>(live: &'a Days, imported: &'a Days) -> impl Iterator<Item = (&'a
     days.into_iter().filter_map(|day| Some((day.as_str(), stat_get(live, imported, day)?)))
 }
 
+fn totals_of(live: &Days, imported: &Days, key: &str) -> Option<Totals> {
+    let mut t = Totals::default();
+    for (day, d) in in_order(live, imported) {
+        if let Some(sec) = d.tracks.get(key) {
+            t.add(day, *sec, d.counts.get(key).copied().unwrap_or(0));
+        }
+    }
+    (t.days > 0).then_some(t)
+}
+
+/// Of this song only. None: never heard.
+pub fn exact_totals(live: &Days, imported: &Days, title: &str, artist: &str) -> Option<Totals> {
+    totals_of(live, imported, &format!("{title}\t{}", stat_artist(artist)))
+}
+
 /// Of one song, or of another with its title, as its artist may be spelled differently. None: never
 /// heard. Much faster than an Index of everything.
 pub fn song_totals(live: &Days, imported: &Days, title: &str, artist: &str) -> Option<Totals> {
-    let of = |key: &str| {
-        let mut t = Totals::default();
-        for (day, d) in in_order(live, imported) {
-            if let Some(sec) = d.tracks.get(key) {
-                t.add(day, *sec, d.counts.get(key).copied().unwrap_or(0));
-            }
-        }
-        (t.days > 0).then_some(t)
-    };
-    of(&format!("{title}\t{}", stat_artist(artist))).or_else(|| {
+    exact_totals(live, imported, title, artist).or_else(|| {
         let mut heard = in_order(live, imported).flat_map(|(_, d)| d.tracks.keys());
-        of(heard.find(|key| split(key).0 == title)?)
+        totals_of(live, imported, heard.find(|key| split(key).0 == title)?)
     })
 }
 

@@ -165,7 +165,7 @@ fn window_of(f: &common::Fixture, c: &Value) -> Box<dyn Dialog> {
             Box::new(s)
         }
         "history" => {
-            let mut s = HistoryDialog::new(&look, pal, dpi, index, false, 0.0);
+            let mut s = HistoryDialog::new(&look, pal, dpi, index, false, i32::MAX, 0.0);
             s.set_text(d["query"].as_str().unwrap().into());
             s.wake(0.0);
             Box::new(s)
@@ -234,7 +234,7 @@ fn index(songs: usize) -> Index {
 
 fn history(songs: usize) -> HistoryDialog {
     let look = Look { ui: Ui::Material, light: false, accent: None, background: Background::Solid, scale: 1.0, lang: Lang::En };
-    let mut d = HistoryDialog::new(&look, scheme(&look, (0.4, 0.5)), 1.0, index(songs), songs == 0, 100.0);
+    let mut d = HistoryDialog::new(&look, scheme(&look, (0.4, 0.5)), 1.0, index(songs), songs == 0, i32::MAX, 100.0);
     d.event(Event::FieldFocus(true), 100.0);
     d
 }

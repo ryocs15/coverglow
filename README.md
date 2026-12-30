@@ -43,7 +43,7 @@
 - **Mini mode:** a compact bar with a scrolling title.
 - **Three design languages:** Material You, shadcn/ui and Neumorphic (soft UI).
 - **Backgrounds:** solid, glass (blurred wallpaper) or translucent.
-- **Track toasts**, which also appear on top of fullscreen games.
+- **Track toasts**, which also appear on top of fullscreen games (can be turned off). They show how often you played the song; with the mouse on one you can like it, go back or pause. Optionally the next song shows shortly before the current one ends.
 - **Global hotkeys.**
 - **Alarm** and **sleep timer.**
 - **Discord ducking:** lowers Spotify while someone is talking; pick the level and other apps (Teams, Zoom, …).

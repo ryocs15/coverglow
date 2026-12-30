@@ -165,8 +165,9 @@ impl Web {
     pub fn start(cfg: Arc<Config>, http: Arc<dyn Http>, cache: PathBuf) -> Arc<Web> {
         let web = Web::new(cfg, http, cache);
         let (weak, wake) = (Arc::downgrade(&web), web.wake.clone());
+        let mut connected = web.session.connected();
         thread::spawn(move || {
-            let (mut poll, mut connected) = (Poll::default(), true);
+            let mut poll = Poll::default();
             loop {
                 let woken = wake.wait();
                 let Some(web) = weak.upgrade() else { return };

@@ -59,6 +59,14 @@ pub fn t_in(lang: Lang, key: &str, args: &[(&str, &str)]) -> String {
     out + rest
 }
 
+/// In capital letters; the Turkish i keeps its dot.
+pub fn upper(lang: Lang, text: &str) -> String {
+    match lang {
+        Lang::Tr => text.replace('i', "İ").to_uppercase(),
+        Lang::En => text.to_uppercase(),
+    }
+}
+
 /// Windows UI language Turkish -> Tr, otherwise En.
 pub fn default_lang() -> Lang {
     // SAFETY: takes no arguments and only returns a number.
