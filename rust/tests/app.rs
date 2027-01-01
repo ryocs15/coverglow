@@ -1296,6 +1296,23 @@ fn the_card_comes_back_to_where_it_was_put() {
     assert_eq!([toggle(&mut t), toggle(&mut t)], [(300, 100), (300, 100)]);
 }
 
+/// Every look that finds the title where it was costs power for nothing.
+#[test]
+fn a_scrolling_title_wakes_the_app_only_when_it_moves() {
+    let long = "A title that is much too long for the small pill of the mini mode";
+    let mut t = start(json!({"mini": true, "scale": 0.75}), song(long, true));
+    t.pass(3.0); // it waits two seconds at the start
+    let (parts, end, mut looks) = (t.w().parts, t.now + 5.0, 0);
+    while t.app.due() <= end {
+        t.now = t.app.due() + 0.001; // Windows is up to a millisecond late
+        t.app.wake(t.now);
+        looks += 1;
+    }
+    let moves = t.w().parts - parts;
+    assert!((115..=125).contains(&moves), "{moves}"); // 24 pixels a second
+    assert!(looks <= moves + 12, "{looks} looks for {moves} moves");
+}
+
 #[test]
 fn a_long_title_scrolls_in_mini_mode() {
     let mut st = song("A Very Long Title That Never Ends (Remastered 2011) [feat. Somebody Else]", false);

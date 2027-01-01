@@ -594,21 +594,24 @@ impl<D: Desktop> App<D> {
         moving |= self.wave.step(dt, waving, level) | turning;
 
         self.render(now);
-        moving |= self.step_transition(now) | self.scroll_title(now);
+        moving |= self.step_transition(now);
+        let mut title = self.scroll_title(now);
         let top = text(&self.cfg, "mode") == "top";
-        if moving && !top && !self.inside && self.drag_seek.is_none() && self.transition.is_none() {
+        if (moving || title.is_some()) && !top && !self.inside && self.drag_seek.is_none() && self.transition.is_none() {
             let ((x, y), (w, h)) = (self.d.position(), self.card());
             // nobody can see the wave: no need for 60 pictures a second
-            moving = !self.d.covered(Rect { left: x, top: y, right: x + w, bottom: y + h });
+            if self.d.covered(Rect { left: x, top: y, right: x + w, bottom: y + h }) {
+                (moving, title) = (false, None);
+            }
         }
         if self.transition.is_some() || self.drag_seek.is_some() {
             self.frame_ms()
         } else if moving || (self.drag_window.is_some() && text(&self.cfg, "bg") == "glass") {
             self.frame_ms().max(FRAME_MS) // the wave moves for hours: more pictures only cost power
-        } else if playing || self.inside || self.sound.busy() {
-            200.0 // keeps the time current
         } else {
-            450.0
+            // 200 keeps the time current
+            let rest = if playing || self.inside || self.sound.busy() { 200.0 } else { 450.0 };
+            title.map_or(rest, |ms| ms.clamp(self.frame_ms().max(FRAME_MS), rest))
         }
     }
 
@@ -848,9 +851,9 @@ impl<D: Desktop> App<D> {
         }
     }
 
-    /// Move mini mode's long title on; false if there is none.
-    fn scroll_title(&mut self, now: f64) -> bool {
-        let Some((_, since, drawn)) = &mut self.scrolling else { return false };
+    /// Move mini mode's long title on. Returns when to do it again (ms); None if there is none.
+    fn scroll_title(&mut self, now: f64) -> Option<f64> {
+        let (_, since, drawn) = self.scrolling.as_mut()?;
         let to = self.widget.marquee_offset(now - *since).unwrap_or(0);
         if to != *drawn && self.transition.is_none() {
             *drawn = to;
@@ -859,7 +862,8 @@ impl<D: Desktop> App<D> {
                 self.d.show_part(&img, x, y);
             }
         }
-        true
+        // a bit after the move: timers are not exact, and a look before it would be for nothing
+        self.widget.marquee_wait(now - *since).map(|s| s * 1000.0 + 2.0)
     }
 
     /// Bring self.frame up to date. Returns whether all of it is new, or else a new strip.

@@ -160,6 +160,15 @@ impl Widget {
         Some(if t < PAUSE { 0 } else { py_round((t - PAUSE) * speed) as i32 % m.span })
     }
 
+    /// Seconds until the title is a pixel further.
+    pub fn marquee_wait(&self, seconds: f64) -> Option<f64> {
+        let m = self.marquee.as_ref()?;
+        let speed = SPEED * self.look.scale;
+        let t = seconds.rem_euclid(PAUSE + m.span as f64 / speed);
+        let moved = py_round((t - PAUSE).max(0.0) * speed);
+        Some(PAUSE + (moved + 0.5) / speed - t)
+    }
+
     /// The title moved by `offset`, on the background of the base, and its place in the picture.
     pub fn marquee(&self, base: &Rgba, offset: i32) -> Option<(Rgba, i32, i32)> {
         let m = self.marquee.as_ref()?;
