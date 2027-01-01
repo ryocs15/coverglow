@@ -787,6 +787,11 @@ impl<D: Desktop> App<D> {
         Some(to)
     }
 
+    /// Where the window is, or will be after a cross-fade that still runs.
+    fn next_place(&self) -> (i32, i32) {
+        self.move_to.unwrap_or_else(|| self.d.position())
+    }
+
     fn rows(&self) -> usize {
         self.card().1 as usize + 4
     }
@@ -816,7 +821,7 @@ impl<D: Desktop> App<D> {
         let old = self.shown_h.replace(h);
         let Some(old) = old.filter(|old| *old != h && self.drag_window.is_none()) else { return };
         let at = self.d.position();
-        let (x, y) = self.move_to.unwrap_or(at); // it may still wait for a cross-fade to end
+        let (x, y) = self.next_place();
         if let Some(m) = monitor_at((x + self.card().0 / 2, y + old / 2), &self.d.monitors()) {
             let (top, from_bottom) = grow(y, old, h, m.work);
             self.from_bottom = from_bottom;
@@ -844,7 +849,7 @@ impl<D: Desktop> App<D> {
         let playing = self.player.playing(now);
         let look = self.look();
         let list = self.list_key(now);
-        let glass_at = (look.background == Background::Glass).then(|| self.d.position());
+        let glass_at = (look.background == Background::Glass).then(|| self.next_place());
         let st = &self.player.st;
         let last = self.player.last.as_ref().filter(|_| !st.ok);
         let track = self.player.track();
@@ -857,7 +862,7 @@ impl<D: Desktop> App<D> {
         let repeat = last.map_or(st.repeat, |l| l.repeat.unwrap_or(0));
         let volume = self.volume_shown.map(|(v, _)| v);
         let sleep_min = self.sound.sleep_minutes(now);
-        let drawn = Drawn {
+        let mut drawn = Drawn {
             look,
             mini: is_on(&self.cfg, "mini"),
             track: (kind, song.title.into(), song.artist.into(), song.album.into()),
@@ -878,8 +883,10 @@ impl<D: Desktop> App<D> {
         if whole {
             let list = self.list_view(now);
             self.height = self.widget.height(list.as_ref());
+            self.note_height();
             let size = (window_size(self.dpi).0, self.rows());
-            if let Some((x, y)) = glass_at {
+            drawn.glass_at = glass_at.map(|_| self.next_place()); // the new height may move it
+            if let Some((x, y)) = drawn.glass_at {
                 let area = Rect { left: x, top: y, right: x + size.0 as i32, bottom: y + size.1 as i32 };
                 let behind = self.d.behind(area);
                 self.widget.set_glass(behind);
@@ -900,7 +907,6 @@ impl<D: Desktop> App<D> {
             };
             (self.base, self.hits) = self.widget.base(&view, size);
             self.drawn = Some(drawn);
-            self.note_height();
         }
 
         let (pos, end) = self.player.position(now, self.d.utc());

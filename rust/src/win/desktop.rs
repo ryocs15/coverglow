@@ -331,11 +331,11 @@ pub fn desktop_in_front() -> bool {
 }
 
 /// Work area of the monitor the user is on: that of the window in front, else the widget's.
-pub fn front_area(widget: HWND, own: &[HWND]) -> Rect {
+pub fn front_area(widget: (i32, i32), own: &[HWND]) -> Rect {
     // SAFETY: plain call.
     let front = unsafe { GetForegroundWindow() };
     let elsewhere = front.is_invalid() || own.contains(&front) || is_shell(front);
-    monitor_of(if elsewhere { widget } else { front }).work
+    if elsewhere { monitor_at(widget, &monitors()).unwrap_or_default() } else { monitor_of(front) }.work
 }
 
 /// The monitor a fullscreen program (game, film, presentation) covers: Windows says so, or the

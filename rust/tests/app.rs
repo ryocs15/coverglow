@@ -40,6 +40,8 @@ struct World {
     rows: usize,
     at: (i32, i32),
     alpha: u8,
+    /// The places whose wallpaper was asked for.
+    behind: Vec<(i32, i32)>,
     hand: bool,
     st: TrackState,
     commands: Vec<Command>,
@@ -326,6 +328,7 @@ impl Desktop for Fake {
         false
     }
     fn behind(&mut self, area: Rect) -> Option<Rgb> {
+        self.0.borrow_mut().behind.push((area.left, area.top));
         Some(Rgb::new((area.right - area.left) as usize, (area.bottom - area.top) as usize, [9, 9, 9]))
     }
 }
@@ -1183,6 +1186,21 @@ fn a_double_click_switches_with_a_transition() {
     assert_eq!(t.w().at, (300, 812)); // growing: it moves with the first picture
     t.pass(0.4);
     assert_eq!((t.w().at, t.w().rows), ((300, 812), 272));
+}
+
+#[test]
+fn the_glass_fits_the_new_place_from_the_first_picture() {
+    let mut t = start(json!({"x": 300, "y": 800, "bg": "glass"}), song("S", false));
+    t.pass(1.0);
+    for top in [988, 800] {
+        t.set().behind.clear();
+        t.event(Event::DoubleClick { x: 372, y: 40, screen: (0, 0) });
+        t.event(Event::Release { x: 372, y: 40 });
+        t.pass(1.0);
+        assert_eq!(t.w().at, (300, top));
+        // one that is drawn again later for another place would jump
+        assert!(t.w().behind.iter().all(|at| *at == (300, top)), "{top}: {:?}", t.w().behind);
+    }
 }
 
 #[test]

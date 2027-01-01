@@ -194,7 +194,7 @@ impl Desktop for Host {
     }
 
     fn front_area(&self) -> Rect {
-        desktop::front_area(self.window.hwnd(), &self.own())
+        desktop::front_area(self.window.position(), &self.own())
     }
 
     fn desktop_in_front(&self) -> bool {

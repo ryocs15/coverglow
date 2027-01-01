@@ -8,7 +8,7 @@ use coverglow::win::dialog::{DialogWindow, fit, grown};
 use coverglow::win::hotkeys::{Shortcut, register, unregister};
 use coverglow::win::window::{Event, Key, Kind, LayeredWindow, next_event};
 use std::time::{Duration, Instant};
-use windows::Win32::Foundation::{LPARAM, WPARAM};
+use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT};
@@ -46,6 +46,26 @@ fn the_window_works() {
     want.paste(&part, 50, -2);
     assert!(w.pixels() == want.premultiplied_bgra());
     assert_eq!(w.position(), (200, 150));
+    // a move up or down together with a new picture: the window itself stays, since Windows shows
+    // its move one frame apart from the picture
+    let hwnd = w.hwnd();
+    let real = || {
+        let mut r = RECT::default();
+        // SAFETY: our own window, and a valid place for the result.
+        unsafe { GetWindowRect(hwnd, &mut r) }.unwrap();
+        (r.left, r.top)
+    };
+    let before = real();
+    for y in [110, 160, 150] {
+        w.show(&img, 30, Some((200, y)));
+        assert_eq!((w.position(), real()), ((200, y), before));
+        assert!(w.pixels()[..60 * 30 * 4] == img.crop(0, 0, 60, 30).premultiplied_bgra());
+        assert!(w.pixels()[60 * 30 * 4..].iter().all(|v| *v == 0), "the old picture is gone");
+    }
+    w.show(&img, 30, Some((200, 900))); // too far: now it has to move
+    assert!(w.position() == (200, 900) && real() != before);
+    w.show(&img, 30, Some((210, 900)));
+    assert_eq!(w.position(), (210, 900));
     w.move_to(-40, 90);
     assert_eq!(w.position(), (-40, 90));
     w.alpha = 120;
@@ -54,6 +74,7 @@ fn the_window_works() {
 
     // mouse messages become events
     let send = |msg, wp: usize, x: i32, y: i32| {
+        let y = y + 40; // the picture starts below as many empty rows
         let lp = LPARAM(((y as u16 as u32) << 16 | x as u16 as u32) as i32 as isize);
         // SAFETY: a message to our own window.
         unsafe { PostMessageW(Some(w.hwnd()), msg, WPARAM(wp), lp) }.unwrap();
@@ -80,8 +101,8 @@ fn the_window_works() {
     ]);
     let wheel = |delta: i32| (delta << 16) as u32 as usize;
     // the wheel's position is on the screen, and Ctrl comes with it
-    send(WM_MOUSEWHEEL, 120 << 16 | 8, -30, 100);
-    send(WM_MOUSEWHEEL, wheel(-120), -30, 100);
+    send(WM_MOUSEWHEEL, 120 << 16 | 8, -30, 60);
+    send(WM_MOUSEWHEEL, wheel(-120), -30, 60);
     send(WM_CLOSE, 0, 0, 0);
     assert_eq!(events(Duration::from_millis(100)), [
         Event::Wheel { x: 10, y: 10, up: true, ctrl: true },
@@ -91,7 +112,7 @@ fn the_window_works() {
 
     // touchpads send a step in many small parts
     for delta in [15; 9].iter().chain(&[-60, 50, -120, -120]) {
-        send(WM_MOUSEWHEEL, wheel(*delta), -30, 100);
+        send(WM_MOUSEWHEEL, wheel(*delta), -30, 60);
     }
     let ups: Vec<bool> = events(Duration::from_millis(100))
         .iter()

@@ -97,6 +97,8 @@ struct Mouse {
     hand: bool,
     /// Turned so far on the way to the next step of the wheel; a step is 120.
     wheel: i32,
+    /// Where the picture starts in its window; events count from there.
+    top: i32,
 }
 
 thread_local! {
@@ -121,6 +123,7 @@ pub(super) unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp
         let _ = unsafe { ClientToScreen(hwnd, &mut p) };
         (p.x, p.y)
     };
+    let y = y - mouse(hwnd, |m| m.top);
     // SAFETY (all calls below): hwnd is the window this message is for.
     match msg {
         WM_MOUSEMOVE => {
@@ -283,18 +286,24 @@ pub(super) fn forget(hwnd: HWND) {
     EVENTS.with_borrow_mut(|q| q.retain(|(h, _)| *h != hwnd));
 }
 
+/// The window is twice as high as its largest picture, with the picture somewhere in it: one that
+/// gets higher or lower moves inside. Windows shows a move of the window itself one frame apart
+/// from the new picture, which flickers.
 pub struct LayeredWindow {
     hwnd: HWND,
     w: usize,
+    /// Height of the largest picture.
     h: usize,
+    /// The row of the window in which the picture starts.
+    top: usize,
     /// Opacity of the whole window; takes effect with the next drawing.
     pub alpha: u8,
     screen: HDC,
     memory: HDC,
     bitmap: HBITMAP,
-    /// The bitmap's w * h * 4 bytes.
+    /// The bitmap's w * 2h * 4 bytes.
     bits: *mut u8,
-    /// Rows that hold a picture; those below are empty.
+    /// Rows from top on that hold a picture; all others are empty.
     used: usize,
 }
 
@@ -312,7 +321,7 @@ impl LayeredWindow {
                 Kind::Overlay => WS_EX_TOPMOST | WS_EX_NOACTIVATE,
             };
             let style = WS_EX_LAYERED | WS_EX_TOOLWINDOW | special;
-            let (x, y, wide, high) = (-30000, -30000, w as i32, h as i32);
+            let (x, y, wide, high) = (-30000, -30000, w as i32, 2 * h as i32);
             let hwnd =
                 CreateWindowExW(style, &class, w!("Coverglow"), WS_POPUP, x, y, wide, high, None, None, None, None)?;
             let screen = GetDC(None);
@@ -321,6 +330,7 @@ impl LayeredWindow {
                 hwnd,
                 w,
                 h,
+                top: 0,
                 alpha: 255,
                 screen,
                 memory,
@@ -341,6 +351,7 @@ impl LayeredWindow {
             window.bitmap = CreateDIBSection(Some(memory), &info, DIB_RGB_COLORS, &mut bits, None, 0)?;
             window.bits = bits.cast();
             SelectObject(memory, window.bitmap.into());
+            window.set_top(h);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
             Ok(window)
         }
@@ -350,20 +361,28 @@ impl LayeredWindow {
         self.hwnd
     }
 
+    fn set_top(&mut self, top: usize) {
+        self.top = top;
+        mouse(self.hwnd, |m| m.top = top as i32);
+    }
+
+    /// Where the picture is on the screen.
     pub fn position(&self) -> (i32, i32) {
         let mut r = RECT::default();
         // SAFETY: r is a valid place for the result.
         let _ = unsafe { GetWindowRect(self.hwnd, &mut r) };
-        (r.left, r.top)
+        (r.left, r.top + self.top as i32)
     }
 
     pub fn move_to(&self, x: i32, y: i32) {
+        let y = y - self.top as i32;
         // SAFETY: our own window.
         let _ = unsafe { SetWindowPos(self.hwnd, None, x, y, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER) };
     }
 
     /// Move it and bring it in front of everything (again).
     pub fn raise_to(&self, (x, y): (i32, i32)) {
+        let y = y - self.top as i32;
         let flags = SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW;
         // SAFETY: our own window.
         let _ = unsafe { SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, 0, 0, flags) };
@@ -399,27 +418,37 @@ impl LayeredWindow {
     }
 
     fn bytes(&mut self) -> &mut [u8] {
-        // SAFETY: the bitmap has w * h pixels of 4 bytes, lives as long as self, and &mut self
+        // SAFETY: the bitmap has w * 2h pixels of 4 bytes, lives as long as self, and &mut self
         // means nobody else writes to it.
-        unsafe { std::slice::from_raw_parts_mut(self.bits, self.w * self.h * 4) }
+        unsafe { std::slice::from_raw_parts_mut(self.bits, self.w * 2 * self.h * 4) }
     }
 
-    /// The window's bitmap: premultiplied BGRA.
+    /// The window's bitmap from the picture's first row on: premultiplied BGRA.
     pub fn pixels(&mut self) -> &[u8] {
-        self.bytes()
+        let (from, to) = (self.top, (self.top + self.h).min(2 * self.h));
+        let line = self.w * 4;
+        &self.bytes()[from * line..to * line]
     }
 
-    /// Show the upper rows of a picture as wide as the window, with nothing below. move_to: move
-    /// the window at the same moment, so the old picture is never seen in the new place.
+    /// Show the upper rows of a picture as wide as the window, with nothing below. move_to: at
+    /// another place from now on; the old picture is never seen there if only the height changes.
     pub fn show(&mut self, img: &Rgba, rows: usize, move_to: Option<(i32, i32)>) {
         let rows = rows.clamp(1, self.h);
-        self.copy(&img.crop(0, 0, self.w as i32, rows as i32), 0, 0);
-        let (line, used) = (self.w * 4, self.used);
-        if used > rows {
-            self.bytes()[rows * line..used * line].fill(0);
-        }
+        let (line, old) = (self.w * 4, (self.top, self.top + self.used));
+        self.bytes()[old.0 * line..old.1 * line].fill(0);
+        let at = self.position();
+        let to = move_to.unwrap_or(at);
+        let top = self.top as i32 + to.1 - at.1;
+        let fits = to.0 == at.0 && (0..=(2 * self.h - rows) as i32).contains(&top);
+        self.set_top(if fits { top as usize } else { self.h });
         self.used = rows;
-        self.commit(None, move_to);
+        self.copy(&img.crop(0, 0, self.w as i32, rows as i32), 0, 0);
+        if fits {
+            let (first, last) = (old.0.min(self.top), old.1.max(self.top + rows));
+            self.commit(Some(RECT { left: 0, top: first as i32, right: self.w as i32, bottom: last as i32 }), None);
+        } else {
+            self.commit(None, Some((to.0, to.1 - self.h as i32)));
+        }
     }
 
     /// Replace a part of the picture.
@@ -428,11 +457,12 @@ impl LayeredWindow {
             left: x.max(0),
             top: y.max(0),
             right: (x + img.w as i32).min(self.w as i32),
-            bottom: (y + img.h as i32).min(self.h as i32),
+            bottom: (y + img.h as i32).min((2 * self.h - self.top).min(self.h) as i32),
         };
         if part.left < part.right && part.top < part.bottom {
             self.copy(img, x, y);
-            self.commit(Some(part), None);
+            let top = self.top as i32;
+            self.commit(Some(RECT { top: part.top + top, bottom: part.bottom + top, ..part }), None);
         }
     }
 
@@ -441,20 +471,21 @@ impl LayeredWindow {
         self.commit(None, None);
     }
 
+    /// x, y: counted from the picture's corner.
     fn copy(&mut self, img: &Rgba, x: i32, y: i32) {
-        let (w, h) = (self.w as i32, self.h as i32);
+        let (w, h) = (self.w as i32, (2 * self.h - self.top).min(self.h) as i32);
         let (x0, y0) = (x.max(0), y.max(0));
         let part = img.crop(x0 - x, y0 - y, (w - x).min(img.w as i32), (h - y).min(img.h as i32));
         let (from, wide) = (part.premultiplied_bgra(), part.w * 4);
         let line = self.w * 4;
         for (i, row) in from.chunks(wide.max(1)).enumerate() {
-            let at = (y0 as usize + i) * line + x0 as usize * 4;
+            let at = (self.top + y0 as usize + i) * line + x0 as usize * 4;
             self.bytes()[at..at + wide].copy_from_slice(row);
         }
     }
 
     fn commit(&self, part: Option<RECT>, move_to: Option<(i32, i32)>) {
-        let size = SIZE { cx: self.w as i32, cy: self.h as i32 };
+        let size = SIZE { cx: self.w as i32, cy: 2 * self.h as i32 };
         let origin = POINT::default();
         let place = move_to.map(|(x, y)| POINT { x, y });
         let blend = BLENDFUNCTION {
