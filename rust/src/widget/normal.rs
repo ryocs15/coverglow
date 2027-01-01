@@ -169,7 +169,10 @@ impl Widget {
                 width = self.x(W - 18.0 - left - 30.0); // room for the heart
                 let mut s = t(if view.playing { "playing" } else { "paused" });
                 if let Some(min) = view.sleep_min {
-                    s += &t_in(self.look.lang, "sleep_status", &[("m", &min.to_string())]);
+                    s += &match min {
+                        0 => " · ☾".into(),
+                        _ => t_in(self.look.lang, "sleep_status", &[("m", &min.to_string())]),
+                    };
                 }
                 status = s;
                 song

@@ -9,7 +9,7 @@ fn string_tables_have_the_same_keys() {
     };
     let en = table(Lang::En);
     for lang in Lang::ALL {
-        assert_eq!(table(lang).len(), 267, "{lang:?}");
+        assert_eq!(table(lang).len(), 272, "{lang:?}");
         for (key, text) in table(lang) {
             assert!(!text.is_empty() && places(text) == places(&en[key]), "{lang:?} {key}");
         }

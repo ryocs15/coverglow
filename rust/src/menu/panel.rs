@@ -668,6 +668,7 @@ impl Panel {
                 }
                 right = 40.0;
             }
+            Tail::Value => right = 18.0,
             Tail::None if !value.is_empty() => {
                 let font = &mut self.fonts.tiny;
                 font.draw(&mut p.img, (PW - 18.0) * s, middle * s, value, opaque(p.var), Anchor::RM);

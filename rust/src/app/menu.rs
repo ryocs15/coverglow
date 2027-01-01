@@ -10,8 +10,9 @@ use crate::timing::next_due;
 use crate::update::APP_VERSION;
 use crate::widget::{Message, Track, scheme};
 use crate::win::desktop::monitor_at;
+use crate::win::hotkeys::{Keys, SHORTCUTS, chosen};
 use crate::win::window::{Event, Key};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 pub(super) struct Menu {
     panel: Panel,
@@ -28,6 +29,8 @@ pub(super) struct Menu {
     was_down: bool,
     /// The keyboard went elsewhere: close if it is still gone then.
     focus_due: Option<f64>,
+    /// The shortcut that waits for its new keys, and whether the last ones were in use.
+    shortcut: Option<(usize, bool)>,
 }
 
 impl Menu {
@@ -39,6 +42,7 @@ impl Menu {
 impl<D: Desktop> App<D> {
     /// Open the menu at a point of the screen; an open one moves there.
     pub(super) fn open_menu(&mut self, at: (i32, i32), now: f64) {
+        self.keep_keys();
         let old = self.menu.take().map(|m| m.panel).or_else(|| self.closing.take().map(|(panel, _)| panel));
         if let Some(old) = old {
             self.d.close_menu(); // at once: there is only one window for it
@@ -60,12 +64,14 @@ impl<D: Desktop> App<D> {
             web: 0,
             was_down: true,
             focus_due: None,
+            shortcut: None,
         });
         self.draw_menu(now);
         self.wake_menu(now);
     }
 
     pub(super) fn close_menu(&mut self) {
+        self.keep_keys();
         if let Some(mut menu) = self.menu.take() {
             menu.panel.close();
             self.closing = Some((menu.panel, 0.0));
@@ -106,6 +112,7 @@ impl<D: Desktop> App<D> {
             cfg: &self.cfg,
             lang: self.look().lang,
             mini: is_on(&self.cfg, "mini"),
+            shortcut: self.menu.as_ref().and_then(|m| m.shortcut),
             sleep_min: self.sound.sleep_minutes(now),
             sleep_choice: self.sound.sleep_choice(),
             apps,
@@ -208,6 +215,11 @@ impl<D: Desktop> App<D> {
                     Some(Some(action)) => self.act_on(action, now),
                 }
             }
+            Event::Keys(keys) => self.take_keys(keys, now),
+            Event::Key(Key::Escape | Key::Back) if menu.shortcut.is_some() => {
+                self.keep_keys();
+                self.draw_menu(now);
+            }
             Event::Key(Key::Escape | Key::Back) => {
                 if menu.panel.page() == Page::Main {
                     self.close_menu();
@@ -231,8 +243,45 @@ impl<D: Desktop> App<D> {
         }
     }
 
+    // ---- choosing the keys of a shortcut
+
+    /// Tell Windows the shortcuts of the settings. Returns which of them another program has.
+    pub(super) fn use_shortcuts(&mut self) -> Vec<usize> {
+        let keys = is_on(&self.cfg, "hotkeys").then(|| chosen(&self.cfg));
+        self.d.set_shortcuts(keys.as_ref())
+    }
+
+    /// No new keys: if a shortcut waited for them, all work again as before.
+    fn keep_keys(&mut self) {
+        if self.menu.as_mut().is_some_and(|m| m.shortcut.take().is_some()) {
+            self.use_shortcuts();
+        }
+    }
+
+    /// These keys were pressed: the waiting shortcut gets them, unless they are in use.
+    fn take_keys(&mut self, keys: Keys, now: f64) {
+        let Some((i, _)) = self.menu.as_ref().and_then(|m| m.shortcut) else { return };
+        let mut all = chosen(&self.cfg);
+        let ours = all.iter().enumerate().any(|(other, k)| other != i && *k == keys);
+        all[i] = keys;
+        let free = !ours && !keys.needed_elsewhere() && !self.d.set_shortcuts(Some(&all)).contains(&i);
+        if free {
+            let mut own = self.cfg.get("shortcuts").filter(Value::is_object).unwrap_or_else(|| json!({}));
+            own[SHORTCUTS[i].0] = keys.to_string().into();
+            self.cfg.set("shortcuts", own);
+            self.cfg.save();
+        } else {
+            self.d.set_shortcuts(None); // it goes on waiting
+        }
+        if let Some(menu) = &mut self.menu {
+            menu.shortcut = (!free).then_some((i, true));
+        }
+        self.draw_menu(now);
+    }
+
     /// Do what a row of the menu says.
     fn act_on(&mut self, action: Action, now: f64) {
+        self.keep_keys();
         match action {
             Action::Open(page) => return self.change_page(Some(page), now),
             Action::Back => return self.change_page(None, now),
@@ -292,6 +341,20 @@ impl<D: Desktop> App<D> {
             }
             Action::Sleep(minutes) => {
                 self.sound.set_sleep(minutes as f64, now, &self.cfg, &mut Ears(&mut self.d, now));
+            }
+            Action::SleepAfterSong => {
+                self.sound.sleep_after_song(now, &self.cfg, &mut Ears(&mut self.d, now));
+            }
+            Action::ChangeKeys(i) => {
+                self.d.set_shortcuts(None); // or Windows would keep their keys from the menu
+                if let Some(menu) = &mut self.menu {
+                    menu.shortcut = Some((i, false));
+                }
+            }
+            Action::ResetKeys => {
+                self.cfg.remove("shortcuts");
+                self.cfg.save();
+                self.use_shortcuts();
             }
             Action::Alarm(on) => {
                 let mut alarm = self.cfg.get("alarm").unwrap_or_default();
@@ -393,8 +456,7 @@ impl<D: Desktop> App<D> {
                 self.d.set_alpha(Pane::Widget, alpha);
             }
             "hotkeys" => {
-                let on = is_on(&self.cfg, key);
-                self.d.set_shortcuts(on);
+                self.use_shortcuts();
             }
             "hover_opaque" | "idle_opacity" => self.step_alpha(now),
             _ => {}

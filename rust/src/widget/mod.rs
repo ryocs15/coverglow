@@ -152,7 +152,7 @@ pub struct View<'a> {
     pub pressed: Option<Hit>,
     /// Percent; shown over the cover for a moment after a change.
     pub volume: Option<u8>,
-    /// Minutes left on the sleep timer.
+    /// Minutes left on the sleep timer; 0: until the song ends.
     pub sleep_min: Option<u32>,
     /// Corner radius of the play button: 28 playing, 16 paused, between while it changes.
     pub play_r: f64,

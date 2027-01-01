@@ -117,7 +117,11 @@ impl Widget {
             (sub, color) = (offline, self.pal["primary"]);
             c.hit(Hit::Open, left, CY + 2.0, left + width / self.look.scale, CY + 20.0);
         } else if let Some(min) = view.sleep_min {
-            sub = t_in(self.look.lang, "sleep_sub", &[("m", &min.to_string())]) + &sub;
+            let moon = match min {
+                0 => "☾ · ".into(),
+                _ => t_in(self.look.lang, "sleep_sub", &[("m", &min.to_string())]),
+            };
+            sub = moon + &sub;
         }
 
         let (x, y) = (self.x(left), self.x(CY - 9.0));

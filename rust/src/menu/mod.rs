@@ -9,6 +9,7 @@ use crate::lang::{Lang, t_in};
 use crate::palette::{ACCENTS, Seed};
 use crate::update::APP_VERSION;
 use crate::web::Devices;
+use crate::win::hotkeys::{SHORTCUTS, chosen};
 use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -39,6 +40,8 @@ pub enum Action {
     Language(Lang),
     /// Minutes; 0 switches it off.
     Sleep(u32),
+    /// Until the song ends.
+    SleepAfterSong,
     Alarm(bool),
     /// Choose the alarm's time in a window.
     AlarmTime,
@@ -55,6 +58,9 @@ pub enum Action {
     Transfer(String),
     /// Lower Spotify while this app makes sound, or don't.
     DuckApp(String, bool),
+    /// Wait for the new keys of the shortcut with this number.
+    ChangeKeys(usize),
+    ResetKeys,
     PreviewToast,
     ShareLink,
     ShareCard,
@@ -82,6 +88,8 @@ pub enum Tail {
     Switch(bool),
     /// The chosen one of several.
     Check(bool),
+    /// Only its value, to be changed with a click.
+    Value,
 }
 
 #[derive(Clone, Debug)]
@@ -103,7 +111,9 @@ pub struct MenuState<'a> {
     pub cfg: &'a Config,
     pub lang: Lang,
     pub mini: bool,
-    /// Minutes left, and the choice that was made.
+    /// The shortcut that waits for its new keys, and whether the last ones were in use.
+    pub shortcut: Option<(usize, bool)>,
+    /// Minutes left (0: until the song ends), and the choice that was made.
     pub sleep_min: Option<u32>,
     pub sleep_choice: u32,
     /// Programs (file names) that may lower Spotify while they make sound.
@@ -118,17 +128,6 @@ pub struct MenuState<'a> {
     /// There is data from Spotify's export.
     pub imported: bool,
 }
-
-/// Global shortcuts: the keys and the name of what they do.
-pub const KEYS: [(&str, &str); 7] = [
-    ("Ctrl+Alt+P", "hk_play"),
-    ("Ctrl+Alt+→", "hk_next"),
-    ("Ctrl+Alt+←", "hk_prev"),
-    ("Ctrl+Alt+↑", "hk_volup"),
-    ("Ctrl+Alt+↓", "hk_voldown"),
-    ("Ctrl+Alt+S", "hk_search"),
-    ("Ctrl+Alt+L", "hk_like"),
-];
 
 const SIZES: [(&str, f64); 4] = [("size_s", 0.75), ("size_m", 0.85), ("size_n", 1.0), ("size_l", 1.15)];
 
@@ -238,6 +237,10 @@ impl MenuState<'_> {
         self.setting(text, key, values.iter().map(|v| (json!(v), fmt_percent(v, self.lang))).collect())
     }
 
+    fn sleep_left(&self, minutes: u32) -> String {
+        if minutes == 0 { self.t("sleep_song") } else { t_in(self.lang, "sleep_left", &[("m", &minutes.to_string())]) }
+    }
+
     fn alarm(&self) -> (bool, String) {
         let alarm = self.get("alarm");
         (alarm["on"] == true, alarm["time"].as_str().unwrap_or("08:00").into())
@@ -268,7 +271,7 @@ fn main_page(s: &MenuState) -> Vec<Row> {
     let theme = s.get("theme").as_str().map(|v| format!("th_{v}")).unwrap_or_default();
     let opacity = s.number("opacity");
     let look = s.t(&theme) + &if opacity < 100.0 { format!(" · {}", fmt_percent(opacity, s.lang)) } else { String::new() };
-    let sleep = s.sleep_min.map(|m| t_in(s.lang, "sleep_left", &[("m", &m.to_string())]));
+    let sleep = s.sleep_min.map(|m| s.sleep_left(m));
     let (alarm_on, alarm) = s.alarm();
     let duck = if s.on("duck") { fmt_percent(s.number("duck_level"), s.lang) } else { s.t("off") };
     let nothing = String::new;
@@ -390,7 +393,18 @@ fn notifications_page(s: &MenuState) -> Vec<Row> {
 
 fn keys_page(s: &MenuState) -> Vec<Row> {
     let mut out = vec![s.toggle("hk_enable", "hotkeys"), s.toggle("m_osd", "osd"), s.header("hk_list")];
-    out.extend(KEYS.map(|(keys, name)| Row::Info { label: s.t(name), value: keys.into() }));
+    let (on, all) = (s.on("hotkeys"), chosen(s.cfg));
+    out.extend(all.into_iter().enumerate().map(|(i, keys)| {
+        let value = match s.shortcut {
+            Some((waits, taken)) if waits == i => s.t(if taken { "hk_taken" } else { "hk_press" }),
+            _ => keys.to_string(),
+        };
+        let action = on.then_some(Action::ChangeKeys(i));
+        Row::Item { icon: None, label: s.t(SHORTCUTS[i].0), value, tail: Tail::Value, action }
+    }));
+    out.push(s.info("hk_hint"));
+    let action = (on && s.cfg.get("shortcuts").is_some()).then_some(Action::ResetKeys);
+    out.push(Row::Item { icon: None, label: s.t("hk_reset"), value: String::new(), tail: Tail::None, action });
     out
 }
 
@@ -430,19 +444,21 @@ fn duck_page(s: &MenuState) -> Vec<Row> {
 }
 
 fn sleep_page(s: &MenuState) -> Vec<Row> {
+    let song = s.sleep_min == Some(0);
     let now = if s.sleep_min.is_some() { s.sleep_choice } else { 0 };
     let mut out: Vec<Row> = [0, 15, 30, 45, 60, 90]
         .map(|n: u32| Row::Item {
             icon: None,
             label: if n == 0 { s.t("sleep_off") } else { t_in(s.lang, "sleep_n", &[("n", &n.to_string())]) },
             value: String::new(),
-            tail: Tail::Check(n == now),
+            tail: Tail::Check(n == now && !song),
             action: Some(Action::Sleep(n)),
         })
         .into();
-    if let Some(m) = s.sleep_min {
-        let label = t_in(s.lang, "sleep_left", &[("m", &m.to_string())]);
-        out.push(Row::Info { label, value: String::new() });
+    let (label, value) = (s.t("sleep_song"), String::new());
+    out.insert(1, Row::Item { icon: None, label, value, tail: Tail::Check(song), action: Some(Action::SleepAfterSong) });
+    if let Some(m) = s.sleep_min.filter(|m| *m > 0) {
+        out.push(Row::Info { label: s.sleep_left(m), value: String::new() });
     }
     out
 }

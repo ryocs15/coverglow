@@ -3,7 +3,7 @@
 
 use crate::draw::image::Rgba;
 use crate::log::log_error;
-use crate::win::hotkeys::{Shortcut, by_id};
+use crate::win::hotkeys::{Keys, Shortcut, by_id};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::c_void;
@@ -19,11 +19,11 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VK_BACK, VK_ESCAPE, GetKeyState, VK_RETURN, VK_DOWN, VK_NEXT, VK_PRIOR, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+    ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_ESCAPE, VK_MENU, GetKeyState, VK_RETURN, VK_DOWN, VK_NEXT, VK_PRIOR, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CS_DBLCLKS, CreateWindowExW, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, WA_INACTIVE,
-    HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowLongPtrW, WM_ACTIVATE, WM_HOTKEY, WM_KEYDOWN, WM_PAINT, LoadIconW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, HTCLIENT, IDC_ARROW,
+    HWND_TOPMOST, SWP_SHOWWINDOW, SetWindowLongPtrW, WM_ACTIVATE, WM_HOTKEY, WM_KEYDOWN, WM_SYSCHAR, WM_SYSKEYDOWN, WM_PAINT, LoadIconW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, DefWindowProcW, DestroyWindow, DispatchMessageW, GetWindowRect, HTCLIENT, IDC_ARROW,
     IDC_HAND, LoadCursorW, MA_NOACTIVATE, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx, PM_REMOVE,
     PeekMessageW, QS_ALLINPUT, RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
     SetCursor, SetWindowPos, ShowWindow, TranslateMessage, ULW_ALPHA, UPDATELAYEREDWINDOWINFO,
@@ -48,6 +48,8 @@ pub enum Event {
     /// Something else took the mouse while the button was down; there will be no Release.
     LostMouse,
     Key(Key),
+    /// Keys that can be a shortcut. Some of them (arrows) come as Key too.
+    Keys(Keys),
     Shortcut(Shortcut),
     /// The text in a dialog's field changed.
     Typed,
@@ -124,6 +126,12 @@ pub(super) unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp
         (p.x, p.y)
     };
     let y = y - mouse(hwnd, |m| m.top);
+    if msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN {
+        // SAFETY: plain call.
+        let held = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0 as i32) } < 0;
+        let keys = Keys::new(held(VK_CONTROL), held(VK_MENU), held(VK_SHIFT), wp.0 as u16);
+        keys.into_iter().for_each(|k| send(Event::Keys(k)));
+    }
     // SAFETY (all calls below): hwnd is the window this message is for.
     match msg {
         WM_MOUSEMOVE => {
@@ -196,6 +204,8 @@ pub(super) unsafe extern "system" fn handle(hwnd: HWND, msg: u32, wp: WPARAM, lp
             let back = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             send(Event::Key(Key::Tab { back }));
         }
+        // Alt and a letter: Windows would look for it in a menu bar and beep (Alt+Space is the window's menu)
+        WM_SYSCHAR if wp.0 != VK_SPACE.0 as usize => {}
         WM_PAINT => {
             let _ = unsafe { ValidateRect(Some(hwnd), None) };
             send(Event::Paint);

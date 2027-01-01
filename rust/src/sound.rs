@@ -58,6 +58,8 @@ pub struct Sound {
     rise: Option<Rise>,
     sleep_end: Option<f64>,
     sleep_choice: u32,
+    /// Pause when this song ends: the song, and how many seconds of it were left.
+    last_song: Option<(String, f64)>,
     /// The volume before the sleep timer faded it.
     sleep_fade: Option<f64>,
     /// After the timer's pause: put this volume back at that time.
@@ -203,15 +205,43 @@ impl Sound {
         }
         self.sleep_end = (minutes > 0.0).then_some(now + minutes * 60.0);
         self.sleep_choice = minutes as u32;
+        self.last_song = None;
     }
 
+    /// Sleep when the song that plays then ends.
+    pub fn sleep_after_song(&mut self, now: f64, cfg: &Config, s: &mut impl Speaker) {
+        self.set_sleep(0.0, now, cfg, s);
+        self.last_song = Some((String::new(), f64::INFINITY));
+    }
+
+    /// Minutes left; 0: until the song ends.
     pub fn sleep_minutes(&self, now: f64) -> Option<u32> {
+        if self.last_song.is_some() {
+            return Some(0);
+        }
         self.sleep_end.map(|end| ((end - now) / 60.0).ceil().max(1.0) as u32)
     }
 
     /// The choice in minutes that is running, 0 if none.
     pub fn sleep_choice(&self) -> u32 {
         self.sleep_choice
+    }
+
+    /// left: seconds until the song ends.
+    pub fn tick_song(&mut self, song: &str, left: f64, p: Playback, s: &mut impl Speaker) {
+        let Some((last, before)) = &mut self.last_song else { return };
+        if !p.ok {
+            return;
+        }
+        // Spotify can blend songs for up to 12 seconds: then the next one is there before the end.
+        // One that comes earlier was picked by the user, and counts from now on.
+        let blended = !last.is_empty() && last != song && *before < 13.0;
+        if p.playing && (blended || left < 0.5) {
+            self.last_song = None;
+            s.pause();
+        } else {
+            (*last, *before) = (song.into(), left);
+        }
     }
 
     /// The volume fades out in the last 20 seconds, then Spotify pauses.

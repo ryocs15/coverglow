@@ -44,8 +44,8 @@
 - **Three design languages:** Material You, shadcn/ui and Neumorphic (soft UI).
 - **Backgrounds:** solid, glass (blurred wallpaper) or translucent.
 - **Track toasts**, which also appear on top of fullscreen games (can be turned off). They show how often you played the song; with the mouse on one you can like it, go back or pause. Optionally the next song shows shortly before the current one ends.
-- **Global hotkeys.**
-- **Alarm** and **sleep timer.**
+- **Global hotkeys** with the keys you choose.
+- **Alarm** and **sleep timer:** after some minutes or at the end of the song.
 - **Discord ducking:** lowers Spotify while someone is talking; pick the level and other apps (Teams, Zoom, …).
 - **Share card:** copies an image of the current track to the clipboard.
 - **Works offline:** the queue, playlists, lyrics and covers are kept on disk, so they show right after startup and while the internet is down (marked *Offline*).
@@ -136,6 +136,8 @@ The refresh token is saved in `config.json`, which is git-ignored. Keep that fil
 | Ctrl+Alt+↑ / ↓ | Volume up / down |
 | Ctrl+Alt+S | Search |
 | Ctrl+Alt+L | Like / unlike |
+
+To change them, right-click the widget, open **Keyboard shortcuts**, click one and press the new keys.
 
 ## How it works
 

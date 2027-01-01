@@ -43,6 +43,29 @@ CHANGES = {
                     {"t": "radio", "id": "r_es", "label": "Español", "on": False, "do": None},
                     {"t": "radio", "id": "r_pl", "label": "Polski", "on": False, "do": None}]
 """.encode(),
+    # the sleep timer can wait for the end of the song
+    '"sleep_off": "Kapalı",'.encode(): '"sleep_off": "Kapalı", "sleep_song": "Bu şarkı bitince",'.encode(),
+    b'"sleep_off": "Off",': b'"sleep_off": "Off", "sleep_song": "End of this song",',
+    b"""            mins = app._sleep_minutes()
+            if mins:
+                out.append(""": b"""            out.insert(-5, {"t": "radio", "id": "r_slsong", "label": T("sleep_song"), "on": False, "do": None})
+            mins = app._sleep_minutes()
+            if mins:
+                out.append(""",
+    # shortcuts can be changed
+    '"hk_play": "Oynat / duraklat",'.encode(): '"hk_play": "Oynat / duraklat", "hk_hint": "Ctrl veya Alt + harf, sayı, ok ya da F tuşu", "hk_reset": "Varsayılana dön",'.encode(),
+    b'"hk_play": "Play / pause",': b'"hk_play": "Play / pause", "hk_hint": "Ctrl or Alt + letter, number, arrow or F key", "hk_reset": "Reset to default",',
+    b"""[{"t": "info", "label": T(key), "value": keys} for *_x, keys, key in HOTKEYS]""":
+        b"""[{"t": "action", "id": "a_" + key, "label": T(key), "value": keys, "keys": True, "disabled": not c["hotkeys"], "do": None}
+                 for *_x, keys, key in HOTKEYS] + [
+                {"t": "info", "label": T("hk_hint")},
+                {"t": "action", "id": "a_hkreset", "label": T("hk_reset"), "disabled": True, "do": None}]""",
+    b"""                elif t == "action" and it.get("value"):
+""": b"""                elif it.get("keys"):
+                    d.text((X(PW - 18), X(y + h / 2)), it["value"], font=F["value"], fill=var, anchor="rm")
+                    right = 18 + F["value"].getlength(it["value"]) / S + 8
+                elif t == "action" and it.get("value"):
+""",
     # short animations follow the screen, which may show more than 60
     b'"60 fps \xc2\xb7 smooth"': b'"Smooth"',
     '"60 fps · akıcı"'.encode(): '"Akıcı"'.encode(),

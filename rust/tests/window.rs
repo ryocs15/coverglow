@@ -5,13 +5,13 @@ use coverglow::dialog::{Field, FieldFont};
 use coverglow::draw::painter::Ui;
 use coverglow::win::desktop::{Monitor, Rect};
 use coverglow::win::dialog::{DialogWindow, fit, grown};
-use coverglow::win::hotkeys::{Shortcut, register, unregister};
+use coverglow::win::hotkeys::{Keys, Shortcut, register, unregister};
 use coverglow::win::window::{Event, Key, Kind, LayeredWindow, next_event};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
 use windows::Win32::System::Threading::{GR_GDIOBJECTS, GR_USEROBJECTS, GetCurrentProcess, GetGuiResources};
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::Input::KeyboardAndMouse::{MOD_ALT, MOD_CONTROL, MOD_SHIFT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{SetKeyboardState, VK_CONTROL, VK_MENU, MOD_ALT, MOD_CONTROL, MOD_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 fn picture(w: usize, h: usize, seed: usize) -> Rgba {
@@ -147,7 +147,7 @@ fn the_window_works() {
         (popup.hwnd(), WM_KEYDOWN, 0x1B),
         (w.hwnd(), WM_MOUSELEAVE, 0),
         (popup.hwnd(), WM_KEYDOWN, 0x08),
-        (popup.hwnd(), WM_KEYDOWN, 0x41),
+        (popup.hwnd(), WM_KEYDOWN, 0x41), // without Ctrl or Alt it is no shortcut
         (popup.hwnd(), WM_ACTIVATE, 0),
     ] {
         // SAFETY: messages to our own windows.
@@ -162,6 +162,17 @@ fn the_window_works() {
         (p, Event::Key(Key::Back)),
         (p, Event::FocusLost),
     ]);
+    // with Ctrl and Alt held (only for this thread)
+    let mut state = [0u8; 256];
+    (state[VK_CONTROL.0 as usize], state[VK_MENU.0 as usize]) = (0x80, 0x80);
+    // SAFETY: a whole keyboard state, and a message to our own window.
+    unsafe {
+        SetKeyboardState(&state).unwrap();
+        PostMessageW(Some(p), WM_KEYDOWN, WPARAM(0x4E), LPARAM(0)).unwrap();
+    }
+    let got = events(Duration::from_millis(50));
+    unsafe { SetKeyboardState(&[0; 256]) }.unwrap();
+    assert!(got.contains(&Event::Keys(Keys::parse("Ctrl+Alt+N").unwrap())), "{got:?}");
     drop(popup);
 
     // a shortcut nobody uses: Windows gives it, once, and takes it back

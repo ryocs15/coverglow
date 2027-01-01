@@ -16,7 +16,7 @@ use coverglow::dialog::alarm::Spot;
 use coverglow::dialog::{Dialog, Field, Kind};
 use coverglow::palette::Rgb as Color;
 use coverglow::win::ask::{Answer, Ask, Sign};
-use coverglow::win::hotkeys::Shortcut;
+use coverglow::win::hotkeys::{Keys, Shortcut, Shortcuts};
 use coverglow::win::window::{Event, Key};
 use coverglow::net::{Http, Method, Net, Request};
 use coverglow::stats::StatsFile;
@@ -68,7 +68,9 @@ struct World {
     fullscreen: Option<Rect>,
     mouse_hidden: bool,
     desktop_in_front: bool,
-    shortcuts: bool,
+    shortcuts: Option<Shortcuts>,
+    /// Keys another program has.
+    taken: Option<Keys>,
     talk: f64,
     copied: Vec<String>,
     copying_fails: bool,
@@ -285,8 +287,11 @@ impl Desktop for Fake {
     fn sounding(&mut self, _: f64) -> Vec<String> {
         vec!["game.exe".into(), "spotify.exe".into(), "coverglow.exe".into()]
     }
-    fn set_shortcuts(&mut self, on: bool) {
-        self.0.borrow_mut().shortcuts = on;
+    fn set_shortcuts(&mut self, keys: Option<&Shortcuts>) -> Vec<usize> {
+        let mut w = self.0.borrow_mut();
+        w.shortcuts = keys.copied();
+        let taken = w.taken;
+        keys.into_iter().flatten().enumerate().filter(|(_, k)| Some(**k) == taken).map(|(i, _)| i).collect()
     }
     fn copy_text(&mut self, text: &str) -> bool {
         self.0.borrow_mut().copied.push(text.into());
@@ -1850,6 +1855,56 @@ fn the_sleep_timer_shows_and_pauses() {
 }
 
 #[test]
+fn the_sleep_timer_can_wait_for_the_end_of_the_song() {
+    let sleepy = || {
+        let mut t = start(json!({"wave": false}), song("S", true)); // at 50 of 200 seconds
+        t.set().st.updated = Some(0.0);
+        t.pass(1.0);
+        t.open_menu();
+        t.choose("Sleep timer");
+        t.choose("End of this song");
+        t.menu_event(Event::Close);
+        t
+    };
+    let at = |t: &mut Test, title: &str, pos: f64| {
+        (t.set().st.title, t.set().st.pos) = (title.into(), pos);
+        t.pass(1.0);
+        (t.w().commands.clone(), t.app.sleeps())
+    };
+    let (waits, paused) = ((vec![], true), (vec![Command::Pause], false));
+    let mut t = sleepy();
+    assert_eq!(at(&mut t, "S", 190.0), waits);
+    assert_eq!(t.w().volume, Some(0.5)); // the end is heard as it is
+    assert_eq!(at(&mut t, "S", 199.7), paused);
+    assert_eq!(at(&mut t, "Next", 199.7), paused); // once only
+
+    // skipped: now the new song counts
+    let mut t = sleepy();
+    assert_eq!(at(&mut t, "Skipped to", 3.0), waits);
+    assert_eq!(at(&mut t, "Skipped to", 199.7), paused);
+
+    // Spotify blends the songs: the next one comes before the end
+    let mut t = sleepy();
+    assert_eq!(at(&mut t, "S", 190.0), waits);
+    assert_eq!(at(&mut t, "Next", 1.0), paused);
+
+    // paused by hand just before the end, or of unknown length: nothing to do
+    let mut t = sleepy();
+    t.set().st.playing = false;
+    assert_eq!(at(&mut t, "S", 199.7), waits);
+    let mut t = sleepy();
+    t.set().st.end = 0.0;
+    assert_eq!(at(&mut t, "S", 30.0), waits);
+
+    // another choice takes its place
+    let mut t = sleepy();
+    t.open_menu();
+    t.choose("Sleep timer");
+    t.choose("Off");
+    assert_eq!(at(&mut t, "S", 199.7), (vec![], false));
+}
+
+#[test]
 fn the_alarm_says_so_and_plays() {
     let mut t = start(json!({"alarm": {"on": false, "time": "08:00"}}), song("S", false));
     t.pass(1.0);
@@ -1889,11 +1944,11 @@ fn spotify_is_lowered_while_someone_talks() {
 fn shortcuts_do_what_the_buttons_do() {
     let mut t = start(json!({"hotkeys": false}), song("S", true));
     t.pass(1.0);
-    assert!(!t.w().shortcuts);
+    assert!(t.w().shortcuts.is_none());
     t.open_menu();
     t.choose("Keyboard shortcuts");
     t.choose("Enable shortcuts");
-    assert!(t.w().shortcuts);
+    assert!(t.w().shortcuts.is_some());
     let press = |t: &mut Test, s| t.event(Event::Shortcut(s));
     for s in [Shortcut::Play, Shortcut::Next, Shortcut::Prev, Shortcut::Louder] {
         press(&mut t, s);
@@ -1928,6 +1983,79 @@ fn a_shortcut_shows_what_it_did() {
     assert!(!shown(on(), false, false, false, Shortcut::Next)); // the new song's toast says it
     assert!(shown(on(), false, false, false, Shortcut::Prev)); // it may only start the same song again
     assert!(shown(json!({"osd": true, "notify": false}), false, false, false, Shortcut::Next));
+}
+
+/// The shortcut for the next song as Windows has it now.
+fn next_keys(t: &Test) -> Option<String> {
+    t.w().shortcuts.map(|all| all[1].to_string())
+}
+
+#[test]
+fn a_shortcut_can_be_changed() {
+    let press = |t: &mut Test, keys: &str| t.menu_event(Event::Keys(Keys::parse(keys).unwrap()));
+    let mut t = start(json!({"hotkeys": true}), song("S", true));
+    t.pass(1.0);
+    assert_eq!(next_keys(&t).as_deref(), Some("Ctrl+Alt+→"));
+    t.open_menu();
+    t.choose("Keyboard shortcuts");
+    press(&mut t, "Ctrl+Alt+N"); // no row was clicked
+    assert_eq!(next_keys(&t).as_deref(), Some("Ctrl+Alt+→"));
+
+    t.choose("Next track");
+    assert_eq!(next_keys(&t), None); // or the old keys would skip the song instead of arriving here
+    press(&mut t, "Alt+Shift+N");
+    assert_eq!(next_keys(&t).as_deref(), Some("Alt+Shift+N"));
+    assert_eq!(t.cfg("shortcuts"), json!({"hk_next": "Alt+Shift+N"}));
+    press(&mut t, "Ctrl+Alt+N"); // that was all
+    assert_eq!(next_keys(&t).as_deref(), Some("Alt+Shift+N"));
+
+    // taken by Coverglow, by everybody, by another program: it goes on asking
+    t.set().taken = Keys::parse("Ctrl+Alt+T");
+    t.choose("Next track");
+    for taken in ["Ctrl+Alt+P", "Ctrl+C", "Ctrl+Alt+T"] {
+        press(&mut t, taken);
+        assert_eq!(next_keys(&t), None, "{taken}");
+    }
+    assert_eq!(t.cfg("shortcuts"), json!({"hk_next": "Alt+Shift+N"}));
+    press(&mut t, "Ctrl+Alt+N");
+    assert_eq!(next_keys(&t).as_deref(), Some("Ctrl+Alt+N"));
+
+    t.choose("Reset to default");
+    assert_eq!((next_keys(&t).as_deref(), t.cfg("shortcuts")), (Some("Ctrl+Alt+→"), Value::Null));
+}
+
+/// While it waits for the keys no shortcut works, so every way out has to bring them back.
+#[test]
+fn shortcuts_come_back_when_no_keys_are_chosen() {
+    type Way = (&'static str, fn(&mut Test));
+    let ways: [Way; 5] = [
+        ("Esc", |t| t.menu_event(Event::Key(Key::Escape))),
+        ("another row", |t| t.choose("On-screen display for shortcuts")),
+        ("closed", |t| t.menu_event(Event::Close)),
+        ("opened elsewhere", |t| t.open_menu()),
+        ("another window", |t| {
+            t.set().menu_lost_focus = true;
+            t.menu_event(Event::FocusLost);
+            t.pass(0.5);
+        }),
+    ];
+    for (way, leave) in ways {
+        let mut t = start(json!({"hotkeys": true}), song("S", true));
+        t.pass(1.0);
+        t.open_menu();
+        t.choose("Keyboard shortcuts");
+        t.choose("Next track");
+        assert_eq!(next_keys(&t), None, "{way}");
+        leave(&mut t);
+        assert_eq!(next_keys(&t).as_deref(), Some("Ctrl+Alt+→"), "{way}");
+    }
+    // Esc only ends the waiting
+    let mut t = start(json!({"hotkeys": true}), song("S", true));
+    t.open_menu();
+    t.choose("Keyboard shortcuts");
+    t.choose("Next track");
+    t.menu_event(Event::Key(Key::Escape));
+    assert!(t.menu_open() && t.app.menu_row("Next track").is_some());
 }
 
 // ---- sharing

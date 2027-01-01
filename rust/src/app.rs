@@ -35,6 +35,7 @@ use crate::web::Settings;
 use crate::win::ask::{Answer, Ask};
 use crate::win::desktop::{Monitor, Rect, keep_visible, monitor_at};
 use crate::win::spotify::search_links;
+use crate::win::hotkeys::Shortcuts;
 use crate::win::window::Event;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -132,8 +133,8 @@ pub trait Desktop {
     fn peak(&mut self, now: f64, names: &[&str]) -> f64;
     /// Names of all programs with sound.
     fn sounding(&mut self, now: f64) -> Vec<String>;
-    /// Global shortcuts on or off.
-    fn set_shortcuts(&mut self, on: bool);
+    /// The global shortcuts from now on. Returns which of them another program has.
+    fn set_shortcuts(&mut self, keys: Option<&Shortcuts>) -> Vec<usize>;
     fn copy_text(&mut self, text: &str) -> bool;
     fn copy_picture(&mut self, img: &Rgb) -> bool;
     /// Save a share card among the user's pictures.
@@ -419,9 +420,7 @@ impl<D: Desktop> App<D> {
         app.render(now);
         app.place(true);
         app.d.pin(text(&app.cfg, "mode") == "top");
-        if is_on(&app.cfg, "hotkeys") {
-            app.d.set_shortcuts(true);
-        }
+        app.use_shortcuts();
         app
     }
 
@@ -564,6 +563,7 @@ impl<D: Desktop> App<D> {
         self.remember_song(now, pos, end);
         self.toast_song(now);
         self.toast_next_song(now, playing, pos, end);
+        self.sleep_after_song(now, playing, pos, end);
         self.follow_login(now);
         self.follow_question(now);
         self.follow_import(now);
@@ -638,6 +638,20 @@ impl<D: Desktop> App<D> {
             self.player.last = Some(last);
         }
         self.last_saved = now;
+    }
+
+    /// The sleep timer that waits for the end of the song.
+    fn sleep_after_song(&mut self, now: f64, playing: bool, pos: f64, end: f64) {
+        let st = &self.player.st;
+        let p = Playback { ok: st.ok, playing: st.playing, shown_playing: playing };
+        let left = if end > 0.0 { end - pos } else { f64::INFINITY }; // Spotify hasn't told yet
+        let song = format!("{}\n{}", st.title, st.artist);
+        self.sound.tick_song(&song, left, p, &mut Ears(&mut self.d, now));
+    }
+
+    /// Is the sleep timer on? (tests)
+    pub fn sleeps(&self) -> bool {
+        self.sound.sleep_minutes(self.last_tick).is_some()
     }
 
     /// Lowering, sleep timer and alarm; and listen how loud the music is.
@@ -1029,7 +1043,7 @@ impl<D: Desktop> App<D> {
             Event::Wheel { x, y, up, ctrl } => self.wheel(x, y, up, ctrl, now),
             Event::DisplayChange if self.drag_window.is_none() => self.place(false),
             Event::Shortcut(s) => self.shortcut(s, now),
-            Event::DisplayChange | Event::Key(_) | Event::FocusLost | Event::Paint | Event::Typed | Event::FieldFocus(_) | Event::SessionEnds => {}
+            Event::DisplayChange | Event::Key(_) | Event::Keys(_) | Event::FocusLost | Event::Paint | Event::Typed | Event::FieldFocus(_) | Event::SessionEnds => {}
             Event::Close => self.quitting = true,
         }
     }

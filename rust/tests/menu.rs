@@ -49,6 +49,7 @@ fn state<'a>(c: &'a Value, cfg: &'a Config) -> MenuState<'a> {
         cfg,
         lang: if c["look"]["lang"] == "tr" { Lang::Tr } else { Lang::En },
         mini: c["mini"] == true,
+        shortcut: None,
         sleep_min: c["sleep"].as_u64().map(|v| v as u32),
         sleep_choice: c["choice"].as_u64().unwrap() as u32,
         apps: ["discord.exe", "game.exe", "zoom.exe"].map(String::from).to_vec(),
@@ -76,7 +77,7 @@ fn summary(r: &Row) -> Value {
         Row::Item { label, value, tail, action, .. } => {
             let (kind, on) = match tail {
                 Tail::Arrow => ("nav", Value::Null),
-                Tail::None => ("action", Value::Null),
+                Tail::None | Tail::Value => ("action", Value::Null),
                 Tail::Switch(on) => ("toggle", json!(on)),
                 Tail::Check(on) => ("radio", json!(on)),
             };

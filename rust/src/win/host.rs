@@ -210,9 +210,8 @@ impl Desktop for Host {
         self.volume.programs(now)
     }
 
-    fn set_shortcuts(&mut self, on: bool) {
-        let set = if on { hotkeys::register_all } else { hotkeys::unregister_all };
-        set(self.window.hwnd());
+    fn set_shortcuts(&mut self, keys: Option<&hotkeys::Shortcuts>) -> Vec<usize> {
+        hotkeys::set(self.window.hwnd(), keys)
     }
 
     fn copy_text(&mut self, text: &str) -> bool {
