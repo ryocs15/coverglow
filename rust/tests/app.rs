@@ -1401,6 +1401,21 @@ fn a_toast_comes_for_a_new_song_only() {
 }
 
 #[test]
+fn a_toast_goes_away_whatever_the_screens_rate() {
+    for hz in [60.0, 75.0, 120.0, 144.0, 240.0] {
+        let mut t = start(json!({}), song("First", true));
+        t.set().hz = hz;
+        t.pass(6.0); // it looks every five seconds
+        t.next_song("Second");
+        t.pass(1.0);
+        assert_eq!(t.w().toast.as_ref().unwrap().alpha, 255, "{hz}");
+        t.pass(5.0);
+        let (alpha, at) = t.w().toast.as_ref().map(|w| (w.alpha, w.at)).unwrap();
+        assert_eq!((alpha, at), (0, (-30000, -30000)), "{hz}"); // else it takes clicks, nearly unseen
+    }
+}
+
+#[test]
 fn a_visible_toast_is_renewed_in_place() {
     let mut t = start(json!({"osd": true}), song("S", true));
     t.pass(1.0);

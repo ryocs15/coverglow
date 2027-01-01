@@ -293,7 +293,9 @@ impl<D: Desktop> App<D> {
         let t = &mut self.toast;
         let (from, to) = (t.alpha as f64, t.target as f64);
         let next = from + (to - from) * ease(if to > from { 0.3 } else { 0.2 }, ms);
-        t.alpha = if (to - next).abs() < 3.0 { t.target } else { py_round(next) as u8 };
+        let rounded = py_round(next) as u8;
+        // on a fast screen a step can be too small to change it
+        t.alpha = if (to - next).abs() < 3.0 || rounded == t.alpha { t.target } else { rounded };
         if t.target > 0 {
             t.offset *= 1.0 - ease(0.3, ms);
             self.d.place_toast((t.at.0, t.at.1 + t.offset as i32));
