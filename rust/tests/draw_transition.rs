@@ -14,7 +14,7 @@ fn transitions_match_pillow() {
         let mut painter = Painter::new(Style::new(Ui::from_config(c["ui"].as_str().unwrap()), 1.0));
         let radii = (num(&c["radii"][0]), num(&c["radii"][1]));
         let (from, to) = (int(&c["heights"][0]), int(&c["heights"][1]));
-        let t = Transition::new(&old, from, &new, to, int(&c["w"]), radii, c["bottom"] == true, 0.35, 50.0);
+        let t = Transition::new(&old, from, &new, to, int(&c["w"]), radii, f64::from(c["bottom"] == true), 0.35, 50.0);
         let (got, done) = t.frame(&mut painter, 50.0 + num(&c["t"]));
         assert_eq!(f.diff(&got, &c["out"]), None, "{c}");
         assert_eq!(done, num(&c["t"]) >= 0.35);
@@ -45,7 +45,7 @@ fn a_card_stays_solid_while_its_height_changes() {
     let mut painter = Painter::new(Style::new(Ui::Material, 1.0));
     for (opens, bottom) in [(true, false), (false, false), (true, true), (false, true)] {
         let (a, b) = if opens { ((&short, 40), (&tall, 100)) } else { ((&tall, 100), (&short, 40)) };
-        let t = Transition::new(a.0, a.1, b.0, b.1, 80, (10.0, 10.0), bottom, 0.3, 0.0);
+        let t = Transition::new(a.0, a.1, b.0, b.1, 80, (10.0, 10.0), f64::from(bottom), 0.3, 0.0);
         for ms in [0.0, 0.02, 0.05, 0.1, 0.2, 0.29] {
             let (img, _) = t.frame(&mut painter, ms);
             let rows: Vec<usize> = (0..100).filter(|y| img.pixel(40, *y)[3] != 0).collect();

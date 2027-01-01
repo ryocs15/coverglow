@@ -149,9 +149,9 @@ impl<D: Desktop> App<D> {
         }
         let t = &mut self.toast;
         (t.song, t.next_cover, t.plays) = ((next.name, next.sub), next.url, None);
-        self.begin_toast(Shows::Next, fullscreen.is_some());
+        self.begin_toast(Shows::Next, TOAST, fullscreen);
         self.draw_song_toast(now);
-        self.present(TOAST, fullscreen, 5.0, now);
+        self.present(5.0, now);
     }
 
     fn toast_face(&mut self, now: f64) -> Face {
@@ -196,35 +196,8 @@ impl<D: Desktop> App<D> {
         }
     }
 
-    /// Before a toast is drawn.
-    fn begin_toast(&mut self, shows: Shows, fullscreen: bool) {
-        let t = &mut self.toast;
-        (t.shows, t.fullscreen, t.search, t.once) = (shows, fullscreen, None, false);
-        if fullscreen {
-            (t.inside, t.hover) = (false, None);
-        }
-    }
-
-    pub(super) fn show_song_toast(&mut self, song: (String, String), fullscreen: Option<Rect>, now: f64) {
-        self.toast.plays = exact_totals(&self.stats.file.days, &self.lists.imported, &song.0, &song.1).map(|t| t.plays);
-        (self.toast.song, self.toast.next_cover) = (song, None);
-        self.begin_toast(Shows::Song, fullscreen.is_some());
-        self.draw_song_toast(now);
-        let seconds = number(&self.cfg, "toast_secs", 3.5).clamp(1.0, 60.0);
-        self.present(TOAST, fullscreen, seconds, now);
-    }
-
-    /// Say something for a moment.
-    pub(super) fn say(&mut self, m: Message, seconds: f64, fullscreen: Option<Rect>, now: f64) {
-        self.begin_toast(Shows::Message, fullscreen.is_some());
-        let img = self.widget.message_toast(&m, self.toast_window());
-        self.d.show(Pane::Toast, &img, img.h, None);
-        self.toast.last_message = m.text;
-        self.present(MESSAGE, fullscreen, seconds, now);
-        self.toast.once = m.sub.is_some();
-    }
-
-    fn present(&mut self, size: (f64, f64), fullscreen: Option<Rect>, hold: f64, now: f64) {
+    /// Before a toast is drawn: its place, by its size.
+    fn begin_toast(&mut self, shows: Shows, size: (f64, f64), fullscreen: Option<Rect>) {
         let s = self.scale();
         let whole = |v: f64| py_round(v * s) as i32;
         let (w, h, margin) = (whole(size.0), whole(size.1), whole(16.0));
@@ -232,19 +205,54 @@ impl<D: Desktop> App<D> {
         let (at, top) = match fullscreen {
             // in games at the top right, away from what they show at the bottom
             Some(r) => ((r.right - w - margin, r.top + margin + whole(8.0)), true),
-            None => {
-                let at = toast_xy(self.d.front_area(), w, h, &corner, margin);
-                (at, corner.starts_with('t'))
-            }
+            None => (toast_xy(self.d.front_area(), w, h, &corner, margin), corner.starts_with('t')),
         };
         let t = &mut self.toast;
-        (t.at, t.hold) = (at, hold);
+        (t.shows, t.fullscreen, t.search, t.once) = (shows, fullscreen.is_some(), None, false);
+        if t.fullscreen {
+            (t.inside, t.hover) = (false, None);
+        }
+        if t.alpha > 0 && at != t.at {
+            // Windows would show the new picture at the old place for a moment: it comes in anew
+            t.alpha = 0;
+            self.d.set_alpha(Pane::Toast, 0);
+        }
+        t.at = at;
         if t.alpha == 0 {
             t.offset = if top { -14.0 } else { 14.0 } * s; // it slides in from the near edge
         }
-        t.target = 255;
-        self.d.click_through(fullscreen.is_some());
-        self.step_toast(now);
+    }
+
+    pub(super) fn show_song_toast(&mut self, song: (String, String), fullscreen: Option<Rect>, now: f64) {
+        self.toast.plays = exact_totals(&self.stats.file.days, &self.lists.imported, &song.0, &song.1).map(|t| t.plays);
+        (self.toast.song, self.toast.next_cover) = (song, None);
+        self.begin_toast(Shows::Song, TOAST, fullscreen);
+        self.draw_song_toast(now);
+        let seconds = number(&self.cfg, "toast_secs", 3.5).clamp(1.0, 60.0);
+        self.present(seconds, now);
+    }
+
+    /// Say something for a moment.
+    pub(super) fn say(&mut self, m: Message, seconds: f64, fullscreen: Option<Rect>, now: f64) {
+        self.begin_toast(Shows::Message, MESSAGE, fullscreen);
+        let img = self.widget.message_toast(&m, self.toast_window());
+        self.d.show(Pane::Toast, &img, img.h, None);
+        self.toast.last_message = m.text;
+        self.present(seconds, now);
+        self.toast.once = m.sub.is_some();
+    }
+
+    fn present(&mut self, hold: f64, now: f64) {
+        let t = &mut self.toast;
+        (t.hold, t.target) = (hold, 255);
+        let (at, unseen) = ((t.at.0, t.at.1 + t.offset as i32), t.alpha == 0);
+        self.d.click_through(self.toast.fullscreen);
+        if unseen {
+            self.d.place_toast(at); // seen only with the next picture, when it surely is there
+            self.toast.due = Some(now + self.frame_ms() / 1000.0);
+        } else {
+            self.step_toast(now);
+        }
     }
 
     fn hide_toast(&mut self, now: f64) {

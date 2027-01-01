@@ -13,8 +13,9 @@ pub struct Transition {
     /// Width of the card; the pictures may be wider.
     width: i32,
     radii: (f64, f64),
-    /// The bottom edge stays where it is (else the top edge).
-    from_bottom: bool,
+    /// Share of the change in height that happens at the top edge: 0 if that one stays, 1 if the
+    /// bottom one does.
+    at_top: f64,
     seconds: f64,
     start: f64,
 }
@@ -43,7 +44,7 @@ impl Transition {
         new_h: usize,
         width: usize,
         radii: (f64, f64),
-        from_bottom: bool,
+        at_top: f64,
         seconds: f64,
         now: f64,
     ) -> Transition {
@@ -61,7 +62,7 @@ impl Transition {
             heights: (old_h as f64, new_h as f64),
             width: width as i32,
             radii,
-            from_bottom,
+            at_top,
             seconds,
             start: now,
         }
@@ -78,7 +79,7 @@ impl Transition {
         let e = 1.0 - (1.0 - t).powi(3);
         let between = |(a, b): (f64, f64)| a + (b - a) * e;
         let h = between(self.heights);
-        let top = if self.from_bottom { self.old.h as f64 - h } else { 0.0 };
+        let top = self.at_top * (self.old.h as f64 - h);
         let (y0, y1) = (py_round(top) as i32, py_round(top + h) as i32);
         let r = (py_round(between(self.radii)) as i32).min((y1 - y0) / 2).min(self.width / 2).max(1);
 

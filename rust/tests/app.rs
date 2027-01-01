@@ -37,6 +37,8 @@ struct World {
     full: u32,
     parts: u32,
     moves: Vec<(i32, i32)>,
+    /// The card's first row on the screen in each whole picture.
+    tops: Vec<i32>,
     rows: usize,
     at: (i32, i32),
     alpha: u8,
@@ -116,6 +118,8 @@ struct ToastWindow {
     drawn: u32,
     alpha: u8,
     at: (i32, i32),
+    /// It changed its place while it could be seen; sliding in doesn't count.
+    jumped: bool,
     through: bool,
 }
 
@@ -145,6 +149,9 @@ impl Desktop for Fake {
             w.at = at;
             w.moves.push(at);
         }
+        let top = (0..img.h).find(|y| img.pixel(100, *y)[3] > 200).unwrap_or(0);
+        let top = w.at.1 + top as i32;
+        w.tops.push(top);
     }
     fn open_menu(&mut self, _: (usize, usize)) {
         let mut w = self.0.borrow_mut();
@@ -251,7 +258,10 @@ impl Desktop for Fake {
         self.0.borrow().under_mouse
     }
     fn place_toast(&mut self, at: (i32, i32)) {
-        self.0.borrow_mut().toast.as_mut().expect("drawn first").at = at;
+        let mut w = self.0.borrow_mut();
+        let t = w.toast.as_mut().expect("drawn first");
+        t.jumped |= t.alpha > 0 && at.0 != t.at.0;
+        t.at = at;
     }
     fn click_through(&mut self, on: bool) {
         self.0.borrow_mut().toast.as_mut().expect("drawn first").through = on;
@@ -1167,12 +1177,12 @@ fn the_widget_goes_on_under_the_menu() {
 #[test]
 fn the_widget_grows_upward_at_the_bottom() {
     let work = |top, bottom| Rect { left: 0, top, right: 1920, bottom };
-    // (top, old height, new height, work area) -> (new top, bottom edge kept)
-    assert_eq!(grow(100, 80, 268, work(0, 1040)), (100, false));
-    assert_eq!(grow(940, 80, 268, work(0, 1040)), (752, true));
-    assert_eq!(grow(752, 268, 80, work(0, 1040)), (940, true));
-    assert_eq!(grow(1000, 80, 268, work(0, 1040)), (772, true)); // half under the taskbar: comes up
-    assert_eq!(grow(20, 80, 268, work(60, 1080)), (60, false)); // taskbar at the top
+    // (top, old height, new height, work area) -> new top
+    assert_eq!(grow(100, 80, 268, work(0, 1040)), 100);
+    assert_eq!(grow(940, 80, 268, work(0, 1040)), 752);
+    assert_eq!(grow(752, 268, 80, work(0, 1040)), 940);
+    assert_eq!(grow(1000, 80, 268, work(0, 1040)), 772); // half under the taskbar: comes up
+    assert_eq!(grow(20, 80, 268, work(60, 1080)), 60); // taskbar at the top
 }
 
 #[test]
@@ -1231,6 +1241,34 @@ fn short_animations_are_as_fast_as_the_screen() {
     assert!((40..=43).contains(&pictures(500.0, 60)), "{}", pictures(500.0, 60)); // not more than that
     assert!((18..=20).contains(&pictures(60.0, 60)), "{}", pictures(60.0, 60));
     assert!((9..=11).contains(&pictures(144.0, 30)), "{}", pictures(144.0, 30)); // the saver stays one
+}
+
+#[test]
+fn the_glass_keeps_up_while_the_widget_is_dragged() {
+    let mut t = start(json!({"mini": true, "bg": "glass", "x": 300, "y": 300}), song("S", false));
+    t.pass(1.0);
+    t.event(Event::Press { x: 200, y: 8, screen: (500, 308) });
+    t.set().behind.clear();
+    for i in 1..=100 {
+        t.pass(0.01);
+        t.event(Event::Move { x: 200, y: 8, screen: (500 + 5 * i, 308) });
+    }
+    let drawn = t.w().behind.len();
+    assert!((55..=70).contains(&drawn), "{drawn}");
+}
+
+#[test]
+fn a_card_without_room_below_moves_up_smoothly() {
+    // stats at 100%: too high for the place below it
+    let mut t = start(json!({"mini": true, "show_queue": true, "list_tab": "stats", "x": 300, "y": 500}), song("S", false));
+    t.pass(1.0);
+    t.set().tops.clear();
+    t.event(Event::DoubleClick { x: 200, y: 8, screen: (0, 0) });
+    t.event(Event::Release { x: 200, y: 8 });
+    t.pass(1.0);
+    let tops = t.w().tops.clone();
+    assert_eq!((tops[0], tops[tops.len() - 1]), (500, 466), "{tops:?}");
+    assert!(tops.windows(2).all(|p| (p[0] - p[1]).abs() <= 6), "{tops:?}");
 }
 
 #[test]
@@ -1441,6 +1479,16 @@ fn with_song_toast(settings: Value) -> Test {
     t.pass(1.0);
     assert_eq!(t.toast(), (true, 1));
     t
+}
+
+#[test]
+fn a_message_over_a_songs_toast_is_never_at_the_old_place() {
+    let mut t = with_song_toast(json!({}));
+    t.event(Event::Shortcut(Shortcut::Louder));
+    t.pass(0.5);
+    let w = t.w();
+    let toast = w.toast.as_ref().unwrap();
+    assert!(!toast.jumped && toast.alpha == 255 && toast.drawn > 1);
 }
 
 #[test]

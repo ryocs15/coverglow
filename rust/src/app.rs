@@ -244,9 +244,8 @@ pub struct App<D> {
     transition: Option<Transition>,
     /// When the transition's picture was last drawn.
     transition_drawn: f64,
-    /// Height of the card on the screen, and whether a change of it kept the bottom edge.
+    /// Height of the card on the screen.
     shown_h: Option<i32>,
-    from_bottom: bool,
     /// Where the window has to go because of that, with the next picture that fits.
     move_to: Option<(i32, i32)>,
     /// Mini mode's scrolling title, since when it scrolls, and how far it was drawn.
@@ -274,12 +273,12 @@ pub struct App<D> {
     quitting: bool,
 }
 
-/// New top edge of a card at `top` whose height changes, and whether its bottom edge stays (in the
-/// lower half of the screen).
-pub fn grow(top: i32, old_h: i32, new_h: i32, work: Rect) -> (i32, bool) {
+/// New top edge of a card at `top` whose height changes; in the lower half of the screen its bottom
+/// edge stays.
+pub fn grow(top: i32, old_h: i32, new_h: i32, work: Rect) -> i32 {
     let from_bottom = 2 * top + old_h > work.top + work.bottom;
     let to = if from_bottom { top + old_h - new_h } else { top };
-    (to.min(work.bottom - new_h).max(work.top), from_bottom)
+    to.min(work.bottom - new_h).max(work.top)
 }
 
 /// The desktop as the sound module needs it, at this moment.
@@ -390,7 +389,6 @@ impl<D: Desktop> App<D> {
             transition: None,
             transition_drawn: f64::NEG_INFINITY,
             shown_h: None,
-            from_bottom: false,
             move_to: None,
             scrolling: None,
             menu: None,
@@ -598,7 +596,7 @@ impl<D: Desktop> App<D> {
         }
         if self.transition.is_some() || self.drag_seek.is_some() {
             self.frame_ms()
-        } else if moving {
+        } else if moving || (self.drag_window.is_some() && text(&self.cfg, "bg") == "glass") {
             self.frame_ms().max(FRAME_MS) // the wave moves for hours: more pictures only cost power
         } else if playing || self.inside || self.sound.busy() {
             200.0 // keeps the time current
@@ -753,9 +751,12 @@ impl<D: Desktop> App<D> {
         let (width, h) = self.card();
         let radii = (old_r, self.corner());
         let sizes = (old_h as usize, h as usize);
-        let from_bottom = self.from_bottom && h != old_h;
+        // how much of the change happens at the top edge: 1 if the bottom one stays, and something
+        // between when there isn't enough room below
+        let moves = self.next_place().1 - self.d.position().1;
+        let at_top = if h == old_h { 0.0 } else { (moves as f64 / (old_h - h) as f64).clamp(0.0, 1.0) };
         let seconds = if h == old_h { seconds } else { f64::max(seconds, 0.3) }; // it also moves
-        let t = Transition::new(&old, sizes.0, &self.frame, sizes.1, width as usize, radii, from_bottom, seconds, now);
+        let t = Transition::new(&old, sizes.0, &self.frame, sizes.1, width as usize, radii, at_top, seconds, now);
         self.transition = Some(t);
         self.step_transition(now);
         self.hurry(now);
@@ -831,8 +832,7 @@ impl<D: Desktop> App<D> {
         let at = self.d.position();
         let (x, y) = self.next_place();
         if let Some(m) = monitor_at((x + self.card().0 / 2, y + old / 2), &self.d.monitors()) {
-            let (top, from_bottom) = grow(y, old, h, m.work);
-            self.from_bottom = from_bottom;
+            let top = grow(y, old, h, m.work);
             self.move_to = ((x, top) != at).then_some((x, top));
         }
     }
@@ -1059,6 +1059,7 @@ impl<D: Desktop> App<D> {
         } else if !is_on(&self.cfg, "locked") {
             let at = self.d.position();
             self.drag_window = Some((screen.0 - at.0, screen.1 - at.1));
+            self.hurry(now);
         }
         self.render(now);
     }
