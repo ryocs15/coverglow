@@ -1,6 +1,6 @@
 [package]
 name = "coverglow"
-version = "2.1.0"
+version = "2.2.0"
 edition = "2024"
 description = "Material You style Spotify desktop widget for Windows"
 license = "MIT"

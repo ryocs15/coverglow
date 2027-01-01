@@ -1,7 +1,7 @@
 ﻿; Installer for dist\Coverglow.exe  ->  dist\CoverglowSetup.exe. rust\tools\release.ps1 builds both.
 ; Settings and stats live in %APPDATA%\Coverglow, not in the install folder.
 
-#define AppVersion "2.1.0"
+#define AppVersion "2.2.0"
 
 [Setup]
 AppId={{52846197-9AA4-4AF0-962C-FC389C3B927B}
