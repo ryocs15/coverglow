@@ -1162,7 +1162,7 @@ impl<D: Desktop> App<D> {
     }
 
     /// The artist's or album's page in Spotify; without its address, a search for it.
-    pub(crate) fn open_page(&mut self, hit: Hit) {
+    fn open_page(&mut self, hit: Hit) {
         let (Track::Live(song) | Track::Offline(song)) = self.player.track() else { return };
         if song.title.is_empty() {
             return;

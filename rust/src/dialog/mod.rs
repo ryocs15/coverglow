@@ -17,7 +17,7 @@ use crate::win::dialog::line_height;
 use crate::win::window::Event;
 use std::collections::HashMap;
 use crate::widget::card::Card;
-use crate::widget::{Background, Hit, Look};
+use crate::widget::{Background, Look};
 
 /// x0, y0, x1, y1 in the window, physical pixels.
 pub type Area = [i32; 4];
@@ -55,8 +55,6 @@ pub enum Deed {
     QueueSong(String),
     /// Show it in Spotify, or this page if there is no Spotify.
     Show { uri: String, web: Option<String> },
-    /// The playing song's artist or album.
-    OpenPage(Hit),
     CopyLink(String),
     SearchSpotify(String),
     /// The history's index is old by now.

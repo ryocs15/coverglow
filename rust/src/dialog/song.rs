@@ -10,7 +10,7 @@ use crate::log::log;
 use crate::palette::{Palette, Rgb as Color};
 use crate::share::song_link;
 use crate::web::{AlbumKind, SongInfo, WebError};
-use crate::widget::{Hit, Look};
+use crate::widget::Look;
 use crate::win::spotify::search_links;
 use crate::win::window::Event;
 use chrono::{Datelike, NaiveDate};
@@ -212,14 +212,14 @@ impl SongDialog {
     }
 
     fn deed(&self, spot: Spot) -> Deed {
-        let show = |uri: Option<&String>, or: Hit| match uri {
+        let show = |uri: Option<&String>, or: String| match uri {
             Some(uri) => Deed::Show { uri: uri.clone(), web: None },
-            None => Deed::OpenPage(or),
+            None => Deed::SearchSpotify(or),
         };
         let info = self.info.as_ref();
         match spot {
-            Spot::Artist(i) => show(info.and_then(|s| s.artists.get(i)?.1.as_ref()), Hit::Artist),
-            Spot::Album => show(info.and_then(|s| s.album_uri.as_ref()), Hit::Album),
+            Spot::Artist(i) => show(info.and_then(|s| s.artists.get(i)?.1.as_ref()), self.song.artist.clone()),
+            Spot::Album => show(info.and_then(|s| s.album_uri.as_ref()), format!("{} {}", self.song.album, self.song.artist)),
             Spot::CopyLink => Deed::CopyLink(self.link()),
             Spot::Open => {
                 let uri = match &self.song.id {

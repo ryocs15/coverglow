@@ -12,6 +12,8 @@ use std::sync::Arc;
 
 /// A widget runs for days.
 const LOOK_EVERY: f64 = 6.0 * 3600.0;
+/// After a failed look: it may have started before the Wi-Fi.
+const LOOK_AGAIN: f64 = 600.0;
 
 pub(super) struct Updates {
     http: Arc<dyn Http>,
@@ -54,7 +56,10 @@ impl<D: Desktop> App<D> {
                 u.found = found;
                 self.draw_menu(now); // an open one gets the row
             }
-            Some(Err(e)) => log(&format!("update check: {e}")), // offline or asked too often
+            Some(Err(e)) => {
+                log(&format!("update check: {e}")); // offline or asked too often
+                u.look_due = now + LOOK_AGAIN;
+            }
             _ => {}
         }
     }

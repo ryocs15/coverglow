@@ -356,7 +356,6 @@ impl<D: Desktop> App<D> {
             Deed::PlaySong(uri) => self.send_song(uri, false, now),
             Deed::QueueSong(uri) => self.send_song(uri, true, now),
             Deed::Show { uri, web } => self.d.open_spotify(Some(&uri), web.as_deref()),
-            Deed::OpenPage(hit) => self.open_page(hit),
             Deed::SearchSpotify(text) => self.search(&text),
             Deed::RenewIndex => {
                 if !self.dialogs.iter().any(|d| d.kind() == Kind::History) {

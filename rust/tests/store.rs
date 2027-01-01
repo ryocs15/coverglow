@@ -86,3 +86,28 @@ fn broken_file_is_set_aside() {
     save_text(&p, "{}").unwrap();
     assert_eq!(fs::read_to_string(&p).unwrap(), "{}");
 }
+
+/// A power cut in the middle of writing must not cost the old file.
+#[test]
+fn a_failed_save_leaves_the_old_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("stats.json");
+    save_text(&p, "old").unwrap();
+    fs::create_dir(dir.path().join("stats.json.tmp")).unwrap(); // nothing can be written there
+    assert!(save_text(&p, "new").is_err());
+    assert_eq!(fs::read_to_string(&p).unwrap(), "old");
+}
+
+#[test]
+fn a_locked_file_that_was_deleted_may_be_written_anew() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path().join("stats_import.json");
+    fs::write(&p, "{}").unwrap();
+    let held = hold(&p);
+    set_aside(&p, &read_json_wait(&p, Duration::ZERO).unwrap_err());
+    drop(held);
+    fs::remove_file(&p).unwrap();
+    save_text(&p, "1").unwrap();
+    save_text(&p, "2").unwrap();
+    assert_eq!(fs::read_to_string(&p).unwrap(), "2");
+}

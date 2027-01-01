@@ -107,7 +107,11 @@ fn mend_surrogates(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Write to a temp file first, then swap it in: an interrupted write leaves the old file intact.
 pub fn save_text(path: &Path, text: &str) -> io::Result<()> {
-    if unread().contains(path) {
+    // deleted since then: nothing left to protect
+    if is_unread(path) && !path.try_exists().unwrap_or(true) {
+        unread().remove(path);
+    }
+    if is_unread(path) {
         let msg = format!("{} could not be read at the start: not overwriting it", name(path));
         return Err(io::Error::other(msg));
     }

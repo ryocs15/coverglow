@@ -2075,6 +2075,20 @@ fn the_cover_opens_the_details() {
     assert_eq!(t.w().opened, [None]);
 }
 
+/// Not to those of the song that plays by then.
+#[test]
+fn the_details_link_to_their_own_song() {
+    let mut t = start(json!({}), song("S", true));
+    t.pass(1.0);
+    t.click_on(Hit::Art);
+    t.set().st = TrackState { artist: "Somebody Else".into(), album: "Theirs".into(), ..song("Other", true) };
+    t.pass(1.0);
+    t.press(Kind::Song, "Nova Harbor");
+    t.press(Kind::Song, "Blue Static");
+    let want = ["spotify:search:Nova%20Harbor", "spotify:search:Blue%20Static%20Nova%20Harbor"];
+    assert_eq!(t.w().opened, want.map(|u| Some(u.to_string())));
+}
+
 #[test]
 fn they_show_what_is_known_at_once_and_the_rest_follows() {
     let dir = tempfile::tempdir().unwrap();
@@ -3140,6 +3154,20 @@ fn no_internet_no_message() {
     t.open_menu();
     assert!(t.app.menu_row(ROW).is_none() && t.app.last_message().is_empty());
     assert!(http.count(LATEST) <= 2, "one look, and once more after a dropped connection");
+}
+
+#[test]
+fn a_failed_look_is_repeated_soon() {
+    let http = no_internet();
+    let mut t = installed(http.clone());
+    t.wait("the look", |_| http.count(LATEST) >= 2); // it tries twice
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    t.now += 500.0;
+    t.pass(1.0);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert_eq!(http.count(LATEST), 2);
+    t.now += 200.0;
+    t.wait("another look", |_| http.count(LATEST) >= 3);
 }
 
 #[test]

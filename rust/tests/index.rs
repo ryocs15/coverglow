@@ -108,3 +108,21 @@ fn how_long_a_large_history_takes() {
     assert!(exact_totals(&days, &none, "Never heard", "nobody").is_none());
     println!("a new song {:?}", at.elapsed());
 }
+
+#[test]
+fn letters_that_are_no_accents_are_found_too() {
+    assert_eq!(norm("Paweł MØ Đorđe"), "pawel mo dorde");
+}
+
+/// Older versions counted only what is before the comma; a queue's row names every artist.
+#[test]
+fn a_song_is_found_by_the_whole_name_and_by_the_first_artist() {
+    let heard = |artist: &str| json!({"tracks": {format!("S\t{artist}"): 100.0}, "counts": {format!("S\t{artist}"): 1}});
+    let mut both = heard("Tyler");
+    both["tracks"]["S\tTyler, The Creator"] = json!(50.0);
+    let days: Days = serde_json::from_value(json!({"2025-01-01": heard("Tyler, The Creator"), "2025-01-02": both})).unwrap();
+    let t = exact_totals(&days, &Days::new(), "S", "Tyler, The Creator").unwrap();
+    assert_eq!((t.sec, t.plays, t.days), (250.0, 2, 2));
+    let t = exact_totals(&days, &Days::new(), "S", "Tyler, Someone").unwrap();
+    assert_eq!((t.sec, t.plays, t.days), (100.0, 1, 1));
+}

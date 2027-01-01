@@ -28,8 +28,8 @@ fn stats_save_keeps_newest_and_skips_missing_artist() {
     s.tick(1.0, song("Ad", ""), None);
     s.tick(2.0, song("Song", "A, B"), None);
     let day = s.day();
-    assert_eq!((day.sec, &day.artists), (2.0, &map([("A", 1.0)])));
-    assert_eq!(day.tracks, map([("Song\tA", 1.0)]));
+    assert_eq!((day.sec, &day.artists), (2.0, &map([("A, B", 1.0)])));
+    assert_eq!(day.tracks, map([("Song\tA, B", 1.0)]));
     s.save(false);
     s.file.extra.insert("last".into(), json!(true));
     s.save(true);
@@ -116,6 +116,18 @@ fn stats_without_days_are_set_aside() {
 }
 
 #[test]
-fn the_first_artist_is_the_stats_key() {
+fn the_first_of_several_artists() {
     assert_eq!([stat_artist("A, B"), stat_artist(" C "), stat_artist("")], ["A", "C", ""]);
+}
+
+/// Like the imported history has it.
+#[test]
+fn a_comma_in_the_artists_name_stays() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut s = LiveStats::load(&dir.path().join("stats.json"));
+    for i in 0..3 {
+        s.tick(i as f64, Some(TrackRef { title: "See You Again", artist: "Tyler, The Creator" }), None);
+    }
+    let day = s.day();
+    assert!(day.artists.keys().eq(["Tyler, The Creator"]) && day.tracks.keys().eq(["See You Again\tTyler, The Creator"]), "{day:?}");
 }

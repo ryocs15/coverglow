@@ -42,7 +42,8 @@ pub struct TrackRef<'a> {
     pub artist: &'a str,
 }
 
-/// Stats key for a track's artist: the first one, "" if none (like the imported history).
+/// The first of several artists, "" if none. Versions up to 2.1.0 counted songs under it, which cut
+/// "Tyler, The Creator" too.
 pub fn stat_artist(artist: &str) -> String {
     artist.split(", ").next().unwrap_or("").trim().to_string()
 }
@@ -93,7 +94,7 @@ impl LiveStats {
         if !(delta > 0.0 && delta < 5.0) {
             return; // skip big gaps after sleep / freeze
         }
-        let artist = stat_artist(track.artist);
+        let artist = track.artist.trim().to_string(); // Spotify names only the main one, like the imported history
         let key = format!("{}\t{artist}", track.title);
         let mut new_play = false;
         if !track.title.is_empty() {
