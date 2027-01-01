@@ -1,8 +1,14 @@
 //! Frame pacing and how often to ask Spotify.
 
-/// Animation frame at the "smooth" setting (~64 fps; saver: 2x). Whole Windows timer ticks
+/// Frame of what moves all the time at the "smooth" setting (~64 fps; saver: 2x). Whole Windows timer ticks
 /// (15.625 ms): with 1000 / 60 about 7 frames a second would wait a whole extra tick.
 pub const FRAME_MS: f64 = 1000.0 / 64.0;
+
+/// Time between two pictures of a short animation: as many as the screen shows.
+/// shortcut: 144 a second at most, one takes up to 5 ms to draw; raise it when drawing gets faster.
+pub fn frame_ms(hz: f64) -> f64 {
+    if hz > 1.0 { FRAME_MS.min(1000.0 / hz.min(144.0)) } else { FRAME_MS }
+}
 
 /// Wake-up time (s) of the next tick. Windows timers wake up to ~15.6 ms late, so counting from
 /// the previous due time (not from now) keeps the average at 1000 / interval per second.

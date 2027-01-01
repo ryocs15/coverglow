@@ -11,7 +11,8 @@ use std::time::SystemTime;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
+    EnumDisplayMonitors, GetDC, GetDeviceCaps, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow, ReleaseDC,
+    VREFRESH,
 };
 use windows::Win32::Media::timeBeginPeriod;
 use windows::Win32::System::Threading::{
@@ -63,6 +64,18 @@ pub fn prepare_dpi() -> f64 {
     unsafe {
         let _ = SetProcessDpiAwareness(PROCESS_SYSTEM_DPI_AWARE);
         GetDpiForSystem() as f64 / 96.0
+    }
+}
+
+/// Pictures a second the screen shows; 0 or 1: unknown.
+/// shortcut: the main screen's, when somebody has screens with different rates.
+pub fn refresh_rate() -> f64 {
+    // SAFETY: the screen's own context, given back right away.
+    unsafe {
+        let screen = GetDC(None);
+        let hz = GetDeviceCaps(Some(screen), VREFRESH);
+        ReleaseDC(None, screen);
+        hz as f64
     }
 }
 

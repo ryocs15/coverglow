@@ -86,9 +86,9 @@ impl Movement {
     }
 
     /// 0 to 1. It starts with the first picture, however long that took to draw.
-    fn progress(&mut self, now: f64) -> f64 {
+    fn progress(&mut self, now: f64, frame_ms: f64) -> f64 {
         if self.pictures < 2 {
-            self.since = now - self.pictures as f64 * FRAME_MS / 1000.0;
+            self.since = now - self.pictures as f64 * frame_ms / 1000.0;
         }
         self.pictures += 1;
         let seconds = match self.kind {
@@ -117,6 +117,8 @@ struct Place {
 }
 
 pub struct Panel {
+    /// Time between two pictures.
+    pub frame_ms: f64,
     dirs: FontDirs,
     /// Physical pixels per logical one.
     s: f64,
@@ -192,6 +194,7 @@ impl Panel {
     /// Opened by a click at `at`, on a monitor with this work area.
     pub fn new(dirs: FontDirs, dpi: f64, at: (i32, i32), work: Rect) -> Panel {
         Panel {
+            frame_ms: FRAME_MS,
             s: dpi,
             at,
             work,
@@ -281,7 +284,7 @@ impl Panel {
     /// The picture for this moment, without drawing the rows again; None once it is closed.
     pub fn frame(&mut self, now: f64) -> Option<Picture> {
         let last = self.last.as_ref()?;
-        let t = self.movement.as_mut().map_or(1.0, |m| m.progress(now));
+        let t = self.movement.as_mut().map_or(1.0, |m| m.progress(now, self.frame_ms));
         let Some(m) = self.movement.as_ref().filter(|_| t < 1.0) else {
             self.shown = None;
             let closed = matches!(self.movement.take(), Some(Movement { kind: Kind::Close, .. }));

@@ -366,6 +366,10 @@ impl Desktop for Host {
         spotify::open_url(url);
     }
 
+    fn refresh_rate(&self) -> f64 {
+        desktop::refresh_rate()
+    }
+
     fn prefers_light(&self) -> bool {
         desktop::system_prefers_light()
     }

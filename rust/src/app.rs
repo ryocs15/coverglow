@@ -27,7 +27,7 @@ use crate::player::{LastTrack, Player, TrackState, load_last, save_last};
 use crate::sound::{Clock, Playback, Sound, Speaker};
 use crate::stats::{LiveStats, TrackRef};
 use crate::store::is_unread;
-use crate::timing::{FRAME_MS, next_due};
+use crate::timing::{FRAME_MS, frame_ms, next_due};
 use crate::widget::{
     BAR_X0, BAR_X1, Background, CARD_R, Hit, HitBox, LAM, Look, MINI_H, Message, Song, Strip, TOTAL_H, Track, View, W, Widget,
 };
@@ -141,6 +141,8 @@ pub trait Desktop {
     fn open_spotify(&mut self, uri: Option<&str>, web_url: Option<&str>);
     /// Show a page in the browser.
     fn open_url(&mut self, url: &str);
+    /// Pictures a second the screen shows; 0 or 1: unknown.
+    fn refresh_rate(&self) -> f64;
     fn prefers_light(&self) -> bool;
     fn wallpaper_changed(&mut self) -> bool;
     /// The blurred wallpaper behind a part of the screen.
@@ -262,6 +264,8 @@ pub struct App<D> {
     last_tick: f64,
     last_saved: f64,
     last_look_around: f64,
+    /// Pictures a second the screen shows.
+    hz: f64,
     // when to do what next
     tick_due: f64,
     leave_due: Option<f64>,
@@ -398,6 +402,7 @@ impl<D: Desktop> App<D> {
             last_tick: now,
             last_saved: 0.0,
             last_look_around: f64::NEG_INFINITY,
+            hz: 0.0,
             tick_due: now + 0.03,
             leave_due: None,
             alpha_due: None,
@@ -529,7 +534,7 @@ impl<D: Desktop> App<D> {
     }
 
     fn frame_ms(&self) -> f64 {
-        if number(&self.cfg, "fps", 60.0) >= 60.0 { FRAME_MS } else { 2.0 * FRAME_MS }
+        if number(&self.cfg, "fps", 60.0) >= 60.0 { frame_ms(self.hz) } else { 2.0 * FRAME_MS }
     }
 
     /// One round of the main loop; returns the milliseconds until the next.
@@ -591,8 +596,10 @@ impl<D: Desktop> App<D> {
             // nobody can see the wave: no need for 60 pictures a second
             moving = !self.d.covered(Rect { left: x, top: y, right: x + w, bottom: y + h });
         }
-        if moving || self.drag_seek.is_some() {
+        if self.transition.is_some() || self.drag_seek.is_some() {
             self.frame_ms()
+        } else if moving {
+            self.frame_ms().max(FRAME_MS) // the wave moves for hours: more pictures only cost power
         } else if playing || self.inside || self.sound.busy() {
             200.0 // keeps the time current
         } else {
@@ -642,6 +649,7 @@ impl<D: Desktop> App<D> {
 
     /// Windows' light / dark setting and the wallpaper may have changed.
     fn look_around(&mut self) {
+        self.hz = self.d.refresh_rate();
         self.cfg.save_again();
         let light = is_light(&self.cfg, &self.d);
         if light != self.light {

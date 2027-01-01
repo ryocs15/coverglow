@@ -1,4 +1,4 @@
-use coverglow::timing::{ease, next_due, poll_interval};
+use coverglow::timing::{FRAME_MS, ease, frame_ms, next_due, poll_interval};
 
 #[test]
 fn frame_pacing_keeps_the_chosen_rate_despite_late_timers() {
@@ -12,6 +12,12 @@ fn frame_pacing_keeps_the_chosen_rate_despite_late_timers() {
     assert_eq!(next_due(1.0, 5.0, 1000.0 / 60.0), 5.0); // far behind (sleep): no catch-up burst
     // one 30 fps frame = two 60 fps frames
     assert!((ease(0.3, 32.0) - (1.0 - 0.7_f64.powi(2))).abs() < 1e-9);
+}
+
+#[test]
+fn short_animations_follow_the_screen() {
+    assert_eq!([0.0, 1.0, 60.0].map(frame_ms), [FRAME_MS; 3]); // unknown or slow: as always
+    assert_eq!([144.0, 240.0].map(frame_ms), [1000.0 / 144.0; 2]);
 }
 
 #[test]

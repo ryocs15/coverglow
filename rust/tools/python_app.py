@@ -43,6 +43,9 @@ CHANGES = {
                     {"t": "radio", "id": "r_es", "label": "Español", "on": False, "do": None},
                     {"t": "radio", "id": "r_pl", "label": "Polski", "on": False, "do": None}]
 """.encode(),
+    # short animations follow the screen, which may show more than 60
+    b'"60 fps \xc2\xb7 smooth"': b'"Smooth"',
+    '"60 fps · akıcı"'.encode(): '"Akıcı"'.encode(),
     # a Turkish capital i keeps its dot
     b'T("wr_title", y=year).upper()': b'(T("wr_title", y=year).replace("i", "\\u0130") if LANG == "tr" else T("wr_title", y=year)).upper()',
 }

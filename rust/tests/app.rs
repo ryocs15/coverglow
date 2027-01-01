@@ -51,6 +51,8 @@ struct World {
     volume: Option<f64>,
     peak: f64,
     light: bool,
+    /// Pictures a second the screen shows.
+    hz: f64,
     covered: bool,
     /// The window of the app under the mouse; None: none.
     under_mouse: Option<Pane>,
@@ -321,6 +323,9 @@ impl Desktop for Fake {
     fn open_url(&mut self, url: &str) {
         self.0.borrow_mut().browser.push(url.into());
     }
+    fn refresh_rate(&self) -> f64 {
+        self.0.borrow().hz
+    }
     fn prefers_light(&self) -> bool {
         self.0.borrow().light
     }
@@ -571,6 +576,11 @@ fn ticks_are_as_often_as_in_python() {
     };
     assert_eq!(ticks(json!({}), true, false).0, 15.625);
     assert_eq!(ticks(json!({"fps": 30}), true, false).0, 31.25);
+    let (_, mut t) = ticks(json!({}), true, false);
+    t.set().hz = 144.0;
+    t.pass(6.0);
+    let due = t.app.due();
+    assert_eq!(t.app.tick(due), 15.625); // the wave never stops: not faster than it needs
     assert_eq!(ticks(json!({}), true, true).0, 200.0); // nobody can see the wave
     assert_eq!(ticks(json!({"mode": "top"}), true, true).0, 15.625);
     assert_eq!(ticks(json!({"wave": false}), true, false).0, 200.0);
@@ -1201,6 +1211,26 @@ fn the_glass_fits_the_new_place_from_the_first_picture() {
         // one that is drawn again later for another place would jump
         assert!(t.w().behind.iter().all(|at| *at == (300, top)), "{top}: {:?}", t.w().behind);
     }
+}
+
+#[test]
+fn short_animations_are_as_fast_as_the_screen() {
+    let pictures = |hz: f64, fps: u32| {
+        let mut t = start(json!({"fps": fps}), song("S", true));
+        t.set().hz = hz;
+        t.pass(6.0); // it looks every five seconds
+        let playing = t.app.due() - t.now;
+        let full = t.w().full;
+        t.event(Event::DoubleClick { x: 372, y: 40, screen: (0, 0) });
+        t.event(Event::Release { x: 372, y: 40 });
+        t.pass(0.29); // of 0.3 s
+        assert!(playing > 0.0 && playing <= 0.0157 * if fps == 30 { 2.0 } else { 1.0 });
+        t.w().full - full
+    };
+    assert!((40..=43).contains(&pictures(144.0, 60)), "{}", pictures(144.0, 60));
+    assert!((40..=43).contains(&pictures(500.0, 60)), "{}", pictures(500.0, 60)); // not more than that
+    assert!((18..=20).contains(&pictures(60.0, 60)), "{}", pictures(60.0, 60));
+    assert!((9..=11).contains(&pictures(144.0, 30)), "{}", pictures(144.0, 30)); // the saver stays one
 }
 
 #[test]

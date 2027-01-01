@@ -44,6 +44,7 @@ impl<D: Desktop> App<D> {
         }
         let monitor = monitor_at(at, &self.d.monitors()).unwrap_or_default();
         let mut panel = Panel::new(FontDirs::system(), self.dpi, at, monitor.work);
+        panel.frame_ms = self.frame_ms();
         panel.open();
         self.d.open_menu(panel.window_size());
         self.menu = Some(Menu {
