@@ -76,9 +76,19 @@ impl Widget {
         font.draw(img, x, y, icon, color);
     }
 
+    /// An empty card, where nothing is drawn yet.
     pub(super) fn card(&mut self, img: &mut Rgba, s: Shape) {
+        let (x, y, w, h) = s.pixels();
         let card = Card { look: &self.look, pal: &self.pal, behind: self.glass.as_ref() };
+        if let Some((_, drawn)) = self.cards.iter().find(|(of, _)| *of == s) {
+            card.prepare(&mut self.painter);
+            return img.paste(drawn, x, y);
+        }
         card.draw(&mut self.painter, img, s);
+        if self.cards.len() > 3 {
+            self.cards.clear();
+        }
+        self.cards.push((s, img.crop(x, y, x + w, y + h)));
     }
 
     /// One logical pixel, but at least one physical.

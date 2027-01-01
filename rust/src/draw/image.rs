@@ -76,6 +76,22 @@ impl<const N: usize> Image<N> {
         }
     }
 
+    /// Larger: column x and row y come this many more times.
+    pub fn stretched(&self, (x, wider): (usize, usize), (y, higher): (usize, usize)) -> Self {
+        let mut data = Vec::with_capacity((self.w + wider) * (self.h + higher) * N);
+        for (i, row) in self.data.chunks(self.w * N).enumerate() {
+            let from = data.len();
+            data.extend_from_slice(&row[..x * N]);
+            data.extend(row[x * N..][..N].repeat(wider));
+            data.extend_from_slice(&row[x * N..]);
+            if i == y {
+                let line = data[from..].to_vec();
+                data.extend(line.repeat(higher));
+            }
+        }
+        Image { w: self.w + wider, h: self.h + higher, data }
+    }
+
     pub fn map(&self, f: impl Fn(u8) -> u8) -> Self {
         Image { w: self.w, h: self.h, data: self.data.iter().map(|v| f(*v)).collect() }
     }

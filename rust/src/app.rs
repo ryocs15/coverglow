@@ -15,7 +15,7 @@ use crate::draw::text::FontDirs;
 use crate::draw::transition::Transition;
 use crate::lang::{Lang, default_lang, set_lang, t_in};
 use crate::media::Command;
-use crate::menu::panel::Panel;
+use crate::menu::panel::{Panel, Tools};
 use crate::net::Http;
 use crate::motion::{ColorFade, Level, Wave, next_alpha, play_radius, target_alpha};
 use crate::num::{py_round, py_round_to};
@@ -256,6 +256,8 @@ pub struct App<D> {
     menu: Option<menu::Menu>,
     /// The menu that is fading out, and when its next picture is due.
     closing: Option<(Panel, f64)>,
+    /// Of the last menu, for the next one.
+    menu_tools: Option<Tools>,
     dialogs: Vec<dialog::Open>,
     asked: Option<dialog::Asked>,
     import: Option<import::Import>,
@@ -397,6 +399,7 @@ impl<D: Desktop> App<D> {
             scrolling: None,
             menu: None,
             closing: None,
+            menu_tools: None,
             dialogs: Vec::new(),
             asked: None,
             import: None,

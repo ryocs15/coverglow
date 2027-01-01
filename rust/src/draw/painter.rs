@@ -67,7 +67,7 @@ impl Style {
 }
 
 /// A rounded rectangle or ellipse in physical pixels.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shape {
     pub x0: f64,
     pub y0: f64,
@@ -109,6 +109,23 @@ impl Shape {
         Shape { x0: self.x0 + b, y0: self.y0 + b, x1: self.x1 - b, y1: self.y1 - b, r, ..self }
     }
 
+    /// The straight middle of its sides in a picture of w x h, `margin` pixels away from the corners:
+    /// a column and a row, each with how many equal ones follow. It can be drawn without those, then
+    /// stretched.
+    pub fn straight(&self, margin: f64, (w, h): (usize, usize)) -> [(usize, usize); 2] {
+        [(self.x0, self.x1, w), (self.y0, self.y1, h)].map(|(from, to, size)| {
+            let first = (from + self.r + margin).ceil().max(0.0);
+            let equal = (to.min(size as f64) - self.r - margin - first) as usize; // below 0 is 0
+            // outside of the picture the corners are rounded the other way
+            if equal > 0 && from >= 0.0 { (first as usize, equal) } else { (0, 0) }
+        })
+    }
+
+    /// Without so many pixels of its middle.
+    pub fn shortened(self, across: usize, down: usize) -> Shape {
+        Shape { x1: self.x1 - across as f64, y1: self.y1 - down as f64, ..self }
+    }
+
     fn is_button(&self, size: f64) -> bool {
         self.ellipse && self.width() >= size && (self.width() - self.height()).abs() < 1.0
     }
@@ -142,6 +159,9 @@ impl Painter {
             return m.clone();
         }
         const SS: f64 = 4.0;
+        // four times the size is a lot of work, so the straight middle is left out
+        let [across, down] = if s.ellipse { [(0, 0); 2] } else { s.straight(2.0, (w, h)) };
+        let (s, w, h) = (s.shortened(across.1, down.1), w - across.1, h - down.1);
         let mut big = Mask::new(w * 4, h * 4, [0]);
         let b = [s.x0 * SS, s.y0 * SS, s.x1 * SS - 1.0, s.y1 * SS - 1.0];
         if s.ellipse {
@@ -149,7 +169,7 @@ impl Painter {
         } else {
             shapes::rounded_rectangle(&mut big, b, s.r * SS);
         }
-        let m = Rc::new(resize(&big, w, h, Filter::Box));
+        let m = Rc::new(resize(&big, w, h, Filter::Box).stretched(across, down));
         if self.masks.len() > 400 {
             self.masks.clear();
         }

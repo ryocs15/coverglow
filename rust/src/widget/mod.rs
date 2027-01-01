@@ -263,6 +263,8 @@ pub struct Widget {
     art: Option<Rgba>,
     /// Blurred wallpaper behind the widget.
     glass: Option<Rgb>,
+    /// The empty cards as last drawn, until their look changes.
+    cards: Vec<(Shape, Rgba)>,
     fonts: Fonts,
     icons: HashMap<u32, IconFont>,
     /// Drawn waves by height (in quarters) and colour.
@@ -282,6 +284,7 @@ impl Widget {
             cover: None,
             art: None,
             glass: None,
+            cards: Vec::new(),
             fonts: Fonts::new(&dirs, &look),
             icons: HashMap::new(),
             waves: HashMap::new(),
@@ -343,7 +346,10 @@ impl Widget {
 
     /// The blurred wallpaper behind the widget, as large as the picture; None if there is none.
     pub fn set_glass(&mut self, behind: Option<Rgb>) {
-        self.glass = behind;
+        if behind != self.glass {
+            self.glass = behind;
+            self.cards.clear();
+        }
     }
 
     /// Hue and saturation of the cover.
@@ -359,10 +365,12 @@ impl Widget {
     pub fn set_palette(&mut self, pal: Palette) {
         self.pal = pal;
         self.waves.clear();
+        self.cards.clear();
     }
 
     fn recolor(&mut self) {
         self.pal = scheme(&self.look, self.seed);
+        self.cards.clear();
         if self.look.ui == Ui::Neu {
             (self.painter.style.hi, self.painter.style.lo) = (self.pal["hi"], self.pal["lo"]);
         }

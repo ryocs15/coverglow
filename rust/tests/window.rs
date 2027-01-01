@@ -55,6 +55,13 @@ fn the_window_works() {
         unsafe { GetWindowRect(hwnd, &mut r) }.unwrap();
         (r.left, r.top)
     };
+    // small changes, also none: whatever is sent to Windows, all of the picture is there
+    for (x, y) in [(3, 0), (59, 29), (0, 14), (0, 14)] {
+        let mut changed = img.clone();
+        changed.paste(&picture(1, 1, 99), x, y);
+        w.show(&changed, 30, None);
+        assert!(w.pixels()[..60 * 30 * 4] == changed.crop(0, 0, 60, 30).premultiplied_bgra());
+    }
     let before = real();
     for y in [110, 160, 150] {
         w.show(&img, 30, Some((200, y)));

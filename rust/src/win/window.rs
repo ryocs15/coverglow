@@ -435,16 +435,26 @@ impl LayeredWindow {
     pub fn show(&mut self, img: &Rgba, rows: usize, move_to: Option<(i32, i32)>) {
         let rows = rows.clamp(1, self.h);
         let (line, old) = (self.w * 4, (self.top, self.top + self.used));
-        self.bytes()[old.0 * line..old.1 * line].fill(0);
         let at = self.position();
         let to = move_to.unwrap_or(at);
         let top = self.top as i32 + to.1 - at.1;
         let fits = to.0 == at.0 && (0..=(2 * self.h - rows) as i32).contains(&top);
         self.set_top(if fits { top as usize } else { self.h });
         self.used = rows;
-        self.copy(&img.crop(0, 0, self.w as i32, rows as i32), 0, 0);
+        let new = (self.top, self.top + rows);
+        let (mut first, mut last) = (old.0.min(new.0), old.1.max(new.1));
+        let from = img.crop(0, 0, self.w as i32, rows as i32).premultiplied_bgra();
+        if new == old {
+            // mostly a button changes: Windows gets only the rows that do, at least one
+            let shown = &self.bytes()[new.0 * line..new.1 * line];
+            let other = |i: &usize| from[i * line..][..line] != shown[i * line..][..line];
+            let (a, b) = ((0..rows).find(other).unwrap_or(0), (0..rows).rfind(other).unwrap_or(0));
+            (first, last) = (new.0 + a, new.0 + b + 1);
+        } else {
+            self.bytes()[old.0 * line..old.1 * line].fill(0);
+        }
+        self.bytes()[new.0 * line..new.1 * line].copy_from_slice(&from);
         if fits {
-            let (first, last) = (old.0.min(self.top), old.1.max(self.top + rows));
             self.commit(Some(RECT { left: 0, top: first as i32, right: self.w as i32, bottom: last as i32 }), None);
         } else {
             self.commit(None, Some((to.0, to.1 - self.h as i32)));

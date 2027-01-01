@@ -8,11 +8,12 @@ struct Fake {
     name: &'static str,
     volume: Rc<Cell<f32>>,
     peak: f32,
+    asked: Rc<Cell<u32>>,
     gone: Rc<Cell<bool>>,
 }
 
 fn fake(name: &'static str, volume: f32, peak: f32) -> Fake {
-    Fake { name, volume: Rc::new(Cell::new(volume)), peak, gone: Rc::default() }
+    Fake { name, volume: Rc::new(Cell::new(volume)), peak, asked: Rc::default(), gone: Rc::default() }
 }
 
 impl AudioSession for Fake {
@@ -30,6 +31,7 @@ impl AudioSession for Fake {
     }
 
     fn peak(&self) -> Option<f32> {
+        self.asked.set(self.asked.get() + 1);
         (!self.gone.get()).then_some(self.peak)
     }
 }
@@ -80,6 +82,17 @@ fn sessions_are_not_listed_every_frame() {
     v.get(3.1);
     v.peak(3.1, &["spotify.exe"]);
     assert_eq!(programs.1.get(), 3); // the volume's list is older than 3 s, the peaks' not 8 s
+}
+
+/// Every question costs Windows a quarter of a millisecond.
+#[test]
+fn the_loudness_is_asked_20_times_a_second() {
+    let (spotify, other) = (fake("spotify.exe", 0.5, 0.5), fake("game.exe", 0.5, 0.9));
+    let (mut v, _) = volume(vec![spotify.clone(), other.clone()]);
+    for i in 0..64 {
+        assert_eq!(v.peak(i as f64 / 64.0, &["spotify.exe"]), 0.5);
+    }
+    assert!((20..=23).contains(&spotify.asked.get()) && other.asked.get() == 0, "{}", spotify.asked.get());
 }
 
 #[test]

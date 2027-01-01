@@ -251,3 +251,35 @@ fn the_recap_matches_python() {
     };
     std::thread::scope(|s| f.cases.chunks(3).for_each(|part| _ = s.spawn(move || part.iter().for_each(one))));
 }
+
+/// The empty cards are kept between two drawings: after any change they have to be new ones.
+#[test]
+fn a_kept_card_never_shows_an_old_look() {
+    let f = common::fixture("widget");
+    for c in f.cases.iter().filter(|c| c["look"]["bg"] == "glass").take(12) {
+        let fresh = |change: &dyn Fn(&mut Widget)| {
+            let mut w = widget();
+            states::prepare(&mut w, &f, c);
+            change(&mut w);
+            w.base(&states::view(c), states::size(c)).0
+        };
+        let mut kept = widget();
+        states::prepare(&mut kept, &f, c);
+        let pink = kept.palette().iter().map(|(k, _)| (*k, [250, 40, 160])).collect::<coverglow::palette::Palette>();
+        let behind = f.image::<3>(&c["behind"]).map(|v| 255 - v);
+        let mut look = states::look(&c["look"]);
+        look.light = !look.light;
+        let same = |w: &mut Widget, change: &dyn Fn(&mut Widget), what: &str| {
+            for _ in 0..2 {
+                assert!(w.base(&states::view(c), states::size(c)).0 == fresh(change), "{what}: {c:.200}");
+            }
+        };
+        same(&mut kept, &|_| {}, "as it was");
+        kept.set_palette(pink.clone());
+        same(&mut kept, &|w| w.set_palette(pink.clone()), "colours");
+        kept.set_glass(Some(behind.clone()));
+        same(&mut kept, &|w| { w.set_palette(pink.clone()); w.set_glass(Some(behind.clone())) }, "wallpaper");
+        kept.set_look(look);
+        same(&mut kept, &|w| { w.set_glass(Some(behind.clone())); w.set_look(look) }, "light or dark");
+    }
+}

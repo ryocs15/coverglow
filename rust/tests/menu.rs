@@ -4,7 +4,7 @@ use coverglow::config::Config;
 use coverglow::draw::painter::Ui;
 use coverglow::draw::text::FontDirs;
 use coverglow::lang::Lang;
-use coverglow::menu::panel::Panel;
+use coverglow::menu::panel::{Panel, Tools};
 use coverglow::menu::{Action, MenuState, Page, Row, Tail, rows};
 use coverglow::palette::accent;
 use coverglow::widget::{Background, Look, scheme};
@@ -90,17 +90,21 @@ fn summary(r: &Row) -> Value {
 #[test]
 fn every_page_matches_python() {
     let f = common::fixture("menu");
-    let one = |c: &Value| compare(&f, c).err().map(|e| format!("{:.150}: {e}", c.to_string()));
+    let one = |c: &Value, tools: &mut _| compare(&f, c, tools).err().map(|e| format!("{:.150}: {e}", c.to_string()));
     let bad: Vec<String> = std::thread::scope(|s| {
         let parts: Vec<_> = f.cases.chunks(f.cases.len().div_ceil(6)).collect();
         let jobs: Vec<_> =
-            parts.into_iter().map(|p| s.spawn(move || p.iter().filter_map(one).collect::<Vec<_>>())).collect();
+            parts.into_iter().map(|p| s.spawn(move || {
+                // each menu goes on with the letters and shadows of the one before, as in the app
+                let mut tools = None;
+                p.iter().filter_map(|c| one(c, &mut tools)).collect::<Vec<_>>()
+            })).collect();
         jobs.into_iter().flat_map(|j| j.join().unwrap()).collect()
     });
     assert!(bad.is_empty(), "{} of {}:\n{}", bad.len(), f.cases.len(), bad[..bad.len().min(12)].join("\n"));
 }
 
-fn compare(f: &common::Fixture, c: &Value) -> Result<(), String> {
+fn compare(f: &common::Fixture, c: &Value, tools: &mut Option<Tools>) -> Result<(), String> {
     let num = |v: &Value| v.as_f64().unwrap();
     let l = &c["look"];
     let look = Look {
@@ -116,6 +120,7 @@ fn compare(f: &common::Fixture, c: &Value) -> Result<(), String> {
     let [left, top, right, bottom]: [i32; 4] = serde_json::from_value(c["area"].clone()).unwrap();
     let at: (i32, i32) = serde_json::from_value(c["at"].clone()).unwrap();
     let mut panel = Panel::new(FontDirs::system(), num(&c["dpi"]), at, Rect { left, top, right, bottom });
+    tools.take().into_iter().for_each(|t| panel.reuse(t));
     let mut behind = |_: Rect| Some(f.image(&c["behind"]));
     let (cfg, mut now) = (settings(&c["cfg"]), 1000.0);
     let mut draw = |panel: &mut Panel, cfg: &Config, now: f64| {
@@ -172,6 +177,7 @@ fn compare(f: &common::Fixture, c: &Value) -> Result<(), String> {
     if hits.len() != want.len() || !hits.iter().zip(&want).all(|(a, b)| near(a, b)) {
         return Err(format!("{} click areas instead of {}", hits.len(), want.len()));
     }
+    *tools = Some(panel.into_tools());
     f.diff(&got.img, &c["out"]).map_or(Ok(()), Err)
 }
 

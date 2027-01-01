@@ -39,11 +39,14 @@ impl Menu {
 impl<D: Desktop> App<D> {
     /// Open the menu at a point of the screen; an open one moves there.
     pub(super) fn open_menu(&mut self, at: (i32, i32), now: f64) {
-        if self.menu.take().is_some() | self.closing.take().is_some() {
+        let old = self.menu.take().map(|m| m.panel).or_else(|| self.closing.take().map(|(panel, _)| panel));
+        if let Some(old) = old {
             self.d.close_menu(); // at once: there is only one window for it
+            self.menu_tools = Some(old.into_tools());
         }
         let monitor = monitor_at(at, &self.d.monitors()).unwrap_or_default();
         let mut panel = Panel::new(FontDirs::system(), self.dpi, at, monitor.work);
+        self.menu_tools.take().into_iter().for_each(|tools| panel.reuse(tools));
         panel.frame_ms = self.frame_ms();
         panel.open();
         self.d.open_menu(panel.window_size());
@@ -84,7 +87,7 @@ impl<D: Desktop> App<D> {
                 self.d.show(Pane::Menu, &p.img, p.img.h, Some(p.pos));
             }
             None => {
-                self.closing = None;
+                self.menu_tools = self.closing.take().map(|(panel, _)| panel.into_tools());
                 self.d.close_menu();
             }
         }

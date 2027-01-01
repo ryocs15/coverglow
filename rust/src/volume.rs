@@ -12,6 +12,10 @@ use windows::core::Interface;
 
 const SPOTIFY: &str = "spotify.exe";
 
+/// Time between two looks at a program's loudness: each one costs a quarter of a millisecond. A bit
+/// under 50 ms, so that it is every third frame at 64 a second.
+const LISTEN: f64 = 0.045;
+
 /// The sound of one program. None / false: it is gone (closed, or its device unplugged).
 pub trait AudioSession {
     fn process(&self) -> &str;
@@ -39,11 +43,13 @@ pub struct AppVolume<M> {
     spotify: Option<Known>,
     /// All sessions, for their loudness.
     all: Option<Known>,
+    /// When each of them was asked for its loudness, and the answer.
+    heard: Vec<Option<(f64, f32)>>,
 }
 
 impl<M: Mixer> AppVolume<M> {
     pub fn new(mixer: M) -> AppVolume<M> {
-        AppVolume { mixer, spotify: None, all: None }
+        AppVolume { mixer, spotify: None, all: None, heard: Vec::new() }
     }
 
     fn spotify(&mut self, now: f64) -> &[Box<dyn AudioSession>] {
@@ -88,14 +94,25 @@ impl<M: Mixer> AppVolume<M> {
     /// How loud the loudest of these programs is right now, 0..1.
     pub fn peak(&mut self, now: f64, names: &[&str]) -> f64 {
         if self.all.as_ref().is_none_or(|k| now - k.since >= 8.0) {
-            self.all = Some(Known { since: now, sessions: self.mixer.sessions() });
+            let sessions = self.mixer.sessions();
+            self.heard = vec![None; sessions.len()];
+            self.all = Some(Known { since: now, sessions });
         }
-        let sessions = self.all.iter().flat_map(|k| &k.sessions).filter(|s| names.contains(&s.process()));
-        let peaks: Vec<_> = sessions.map(|s| s.peak()).collect();
-        if peaks.contains(&None) {
+        let (mut loudest, mut gone) = (0.0_f32, false);
+        let sessions = self.all.iter().flat_map(|k| &k.sessions).zip(&mut self.heard);
+        for (session, heard) in sessions.filter(|(s, _)| names.contains(&s.process())) {
+            if heard.is_none_or(|(at, _)| now - at >= LISTEN) {
+                *heard = session.peak().map(|p| (now, p));
+            }
+            match heard {
+                Some((_, p)) => loudest = loudest.max(*p),
+                None => gone = true,
+            }
+        }
+        if gone {
             self.all = None;
         }
-        peaks.into_iter().flatten().fold(0.0, f32::max) as f64
+        loudest as f64
     }
 }
 

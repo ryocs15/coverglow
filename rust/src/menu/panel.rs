@@ -108,6 +108,16 @@ fn with_height(back: &Rgba, h: usize, edge: usize) -> Rgba {
     out
 }
 
+/// What stays the same between two openings of the menu and takes long to make again.
+pub struct Tools {
+    s: f64,
+    drawn_for: Option<(Ui, f64)>,
+    fonts: Fonts,
+    icons: HashMap<u32, IconFont>,
+    painter: Painter,
+    shadows: HashMap<u64, Rgba>,
+}
+
 /// The first place of the panel decides which edge stays when pages of other heights follow.
 #[derive(Clone, Copy)]
 struct Place {
@@ -216,6 +226,20 @@ impl Panel {
             shown: None,
             movement: None,
             dirs,
+        }
+    }
+
+    /// The menu is closed: keep these for the next one.
+    pub fn into_tools(self) -> Tools {
+        let Panel { s, drawn_for, fonts, icons, painter, shadows, .. } = self;
+        Tools { s, drawn_for, fonts, icons, painter, shadows }
+    }
+
+    /// Go on with what an earlier menu made.
+    pub fn reuse(&mut self, old: Tools) {
+        if old.s == self.s {
+            (self.drawn_for, self.fonts, self.icons) = (old.drawn_for, old.fonts, old.icons);
+            (self.painter, self.shadows) = (old.painter, old.shadows);
         }
     }
 
@@ -509,11 +533,15 @@ impl Panel {
         let panel = self.rect(M, M, M + PW, M + self.vh, 18.0);
         let (s, painter) = (self.s, &mut self.painter);
         let shadow = self.shadows.entry(self.vh.to_bits()).or_insert_with(|| {
+            // the blur takes long: its straight middle, which the corners don't reach, is left out
+            let whole = panel.moved(0.0, 3.0 * s);
+            let [across, down] = whole.straight(28.0 * s + 6.0, (w, h));
+            let (w, h) = (w - across.1, h - down.1);
             let mut shadow = Rgba::new(w, h, [0; 4]);
-            painter.rr(&mut shadow, panel.moved(0.0, 3.0 * s), [0; 3], 110);
+            painter.rr(&mut shadow, whole.shortened(across.1, down.1), [0; 3], 110);
             let mut img = Rgba::new(w, h, [0; 4]);
             img.composite(&gaussian_blur(&shadow, (7.0 * s) as f32), 0, 0);
-            img
+            img.stretched(across, down)
         });
         let mut img = shadow.clone();
         if card.behind.is_some() {

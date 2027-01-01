@@ -290,6 +290,8 @@ pub struct Wallpaper {
     file: File,
     /// Of the monitor the widget is on; None in it: the file can't be read.
     small: Option<(Rect, Option<Rgb>)>,
+    /// The last piece of it.
+    piece: Option<(Rect, Rgb)>,
 }
 
 impl Wallpaper {
@@ -298,7 +300,7 @@ impl Wallpaper {
         let file = wallpaper_file();
         let changed = file != self.file;
         if changed {
-            (self.file, self.small) = (file, None);
+            (self.file, self.small, self.piece) = (file, None, None);
         }
         changed
     }
@@ -311,10 +313,14 @@ impl Wallpaper {
         if self.small.as_ref().is_none_or(|(of, _)| *of != monitor) {
             let stretch = super::startup::read(r"Control Panel\Desktop", "WallpaperStyle").as_deref() == Some("2");
             let picture = self.file.as_ref().and_then(|(path, _)| decode_file(path));
+            self.piece = None;
             self.small = Some((monitor, picture.map(|p| small_wallpaper(&p, monitor, stretch))));
         }
-        let (_, small) = self.small.as_ref()?;
-        small.as_ref().map(|s| behind(s, monitor, area))
+        let small = self.small.as_ref()?.1.as_ref()?;
+        if self.piece.as_ref().is_none_or(|(of, _)| *of != area) {
+            self.piece = Some((area, behind(small, monitor, area)));
+        }
+        self.piece.as_ref().map(|(_, piece)| piece.clone())
     }
 }
 
