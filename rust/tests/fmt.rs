@@ -6,11 +6,13 @@ use serde_json::Value;
 fn thousands_separator_follows_the_language() {
     assert_eq!(fmt_dur(6170.0 * 3600.0, Lang::En), "6,170h");
     assert_eq!(fmt_dur(6170.0 * 3600.0, Lang::Tr), "6.170 sa");
+    assert_eq!((fmt_int(6170, Lang::Es), fmt_int(6170, Lang::Pl)), ("6.170".into(), "6\u{A0}170".into()));
 }
 
 #[test]
 fn the_percent_sign_follows_the_language() {
     assert_eq!((fmt_percent(80, Lang::En), fmt_percent(80, Lang::Tr)), ("80%".into(), "%80".into()));
+    assert_eq!((fmt_percent(80, Lang::Es), fmt_percent(80, Lang::Pl)), ("80%".into(), "80%".into()));
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 use super::{App, Desktop, Ears, Pane, is_on};
 use crate::draw::text::FontDirs;
-use crate::lang::{Lang, set_lang};
+use crate::lang::set_lang;
 use crate::menu::panel::{Panel, Picture};
 use crate::menu::{Action, MenuState, Page, rows};
 use crate::share::{file_name, song_link};
@@ -281,7 +281,7 @@ impl<D: Desktop> App<D> {
             Action::Scale(scale) => self.set_scale(scale, now),
             Action::Mini => self.toggle_mini(now),
             Action::Language(lang) => {
-                self.cfg.set("lang", if lang == Lang::Tr { "tr" } else { "en" }.into());
+                self.cfg.set("lang", lang.code().into());
                 self.cfg.save();
                 set_lang(lang);
                 self.widget.set_look(self.look());

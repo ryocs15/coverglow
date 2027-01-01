@@ -4,7 +4,7 @@
 pub mod panel;
 
 use crate::config::Config;
-use crate::fmt::fmt_percent;
+use crate::fmt::{fmt_decimal, fmt_percent};
 use crate::lang::{Lang, t_in};
 use crate::palette::{ACCENTS, Seed};
 use crate::update::APP_VERSION;
@@ -271,7 +271,6 @@ fn main_page(s: &MenuState) -> Vec<Row> {
     let sleep = s.sleep_min.map(|m| t_in(s.lang, "sleep_left", &[("m", &m.to_string())]));
     let (alarm_on, alarm) = s.alarm();
     let duck = if s.on("duck") { fmt_percent(s.number("duck_level"), s.lang) } else { s.t("off") };
-    let language = if s.lang == Lang::Tr { "Türkçe" } else { "English" };
     let nothing = String::new;
     let mut page = vec![
         Row::Quick(vec![
@@ -294,7 +293,7 @@ fn main_page(s: &MenuState) -> Vec<Row> {
         s.page(icon::BELL, "mn_notif", s.on_off(s.on("notify")), Page::Notifications),
         s.page(icon::KEYBOARD, "m_hotkeys", s.on_off(s.on("hotkeys")), Page::Keys),
         s.page(icon::PERSON, "mn_account", s.t(if s.connected { "acc_on" } else { "acc_off" }), Page::Account),
-        s.page(icon::GLOBE, "mn_language", language.into(), Page::Language),
+        s.page(icon::GLOBE, "mn_language", s.lang.name().into(), Page::Language),
         Row::Line,
     ];
     let last = |icon, label, value, action| Row::Item { icon: Some(icon), label, value, tail: Tail::None, action: Some(action) };
@@ -373,7 +372,7 @@ fn notifications_page(s: &MenuState) -> Vec<Row> {
     let corners = [("br", "↘"), ("tr", "↗"), ("bl", "↙"), ("tl", "↖")];
     let seconds = [2.0, 3.5, 6.0, 10.0].map(|v: f64| {
         let text = format!("{v} {}", s.t("sec"));
-        (json!(v), if s.lang == Lang::Tr { text.replace('.', ",") } else { text })
+        (json!(v), fmt_decimal(text, s.lang))
     });
     vec![
         s.header("mh_toast"),
@@ -463,10 +462,10 @@ fn alarm_page(s: &MenuState) -> Vec<Row> {
 }
 
 fn language_page(s: &MenuState) -> Vec<Row> {
-    [("Türkçe", Lang::Tr), ("English", Lang::En)]
-        .map(|(name, lang)| Row::Item {
+    Lang::ALL
+        .map(|lang| Row::Item {
             icon: None,
-            label: name.into(),
+            label: lang.name().into(),
             value: String::new(),
             tail: Tail::Check(s.lang == lang),
             action: Some(Action::Language(lang)),

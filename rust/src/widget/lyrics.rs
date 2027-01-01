@@ -4,6 +4,7 @@ use super::list::{BODY, BUTTON, SMALL, TINY, TITLE};
 use super::normal::Canvas;
 use super::*;
 use crate::draw::text::{Anchor, fit_text};
+use crate::fmt::fmt_decimal;
 use crate::lang::t_in;
 use crate::lyrics::Line;
 use std::sync::Arc;
@@ -68,11 +69,8 @@ impl Widget {
     /// Buttons that move the lines earlier or later.
     fn timing(&mut self, c: &mut Canvas, offset: f64, y: f64, hover: Option<Hit>) {
         let lang = self.look.lang;
-        let mut value = if offset == 0.0 { "0".into() } else { format!("{offset:+}") };
-        if lang == Lang::Tr {
-            value = value.replace('.', ",");
-        }
-        let value = format!("{value} {}", t_in(lang, "sec", &[]));
+        let value = if offset == 0.0 { "0".into() } else { format!("{offset:+}") };
+        let value = format!("{} {}", fmt_decimal(value, lang), t_in(lang, "sec", &[]));
         for (hit, x, half, text, font) in [
             (Hit::Earlier, W - 112.0, 14.0, "−", BUTTON),
             (Hit::InTime, W - 70.0, 26.0, &value, SMALL),

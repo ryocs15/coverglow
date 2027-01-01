@@ -37,6 +37,12 @@ CHANGES = {
                 {"t": "toggle", "id": "t_tgames", "label": T("m_tgames"), "on": c["toast_games"], "disabled": not c["notify"]},
                 {"t": "toggle", "id": "t_tnext", "label": T("m_tnext"), "on": c["toast_next"], "disabled": not (c["notify"] and app.web.connected)},
 """,
+    # two more languages to choose
+    b"""                     "do": lambda: app._set_lang("en")}]
+""": """                     "do": lambda: app._set_lang("en")},
+                    {"t": "radio", "id": "r_es", "label": "Español", "on": False, "do": None},
+                    {"t": "radio", "id": "r_pl", "label": "Polski", "on": False, "do": None}]
+""".encode(),
     # a Turkish capital i keeps its dot
     b'T("wr_title", y=year).upper()': b'(T("wr_title", y=year).replace("i", "\\u0130") if LANG == "tr" else T("wr_title", y=year)).upper()',
 }

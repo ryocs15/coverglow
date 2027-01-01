@@ -62,8 +62,9 @@ pub struct SongDialog {
 pub fn release_date(text: &str, is_day: bool, lang: Lang) -> String {
     let day = NaiveDate::parse_from_str(text, "%Y-%m-%d").ok().filter(|_| is_day);
     day.map_or(text.into(), |d| {
-        let months = t_in(lang, "months_full", &[]);
-        format!("{} {} {}", d.day(), months.split_whitespace().nth(d.month0() as usize).unwrap_or(""), d.year())
+        let months = t_in(lang, "months_of", &[]);
+        let month = months.split_whitespace().nth(d.month0() as usize).unwrap_or("");
+        t_in(lang, "date", &[("d", &d.day().to_string()), ("m", month), ("y", &d.year().to_string())])
     })
 }
 

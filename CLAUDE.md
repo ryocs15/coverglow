@@ -36,7 +36,7 @@ Reply to the user in the language they write in (the maintainer writes in Turkis
 - **Colors:** Material You palette from the album cover (`palette.rs`). Don't hard-code colors.
 - **Design language:** setting `ui` = `material` / `shadcn` / `neu`. shadcn: corners at most 10 px, Geist font, colors from
   shadcn-ui/ui `themes.ts`. neu (Neumorphic): the RYOCS themes, Poppins font, raised and sunken shapes.
-- **Language:** `rust/lang/tr.json` and `en.json`. Add every new string to both, use it via `App::t("key")`.
+- **Language:** `rust/lang/<code>.json` (tr, en, es, pl). Add every new string to all, use it via `App::t("key")`.
   Code comments, logs and docs are in English.
 - **Settings:** `config.json` (defaults in `set_defaults`, `app.rs`; the refresh token is encrypted for the Windows user).
   Files are in `%APPDATA%\Coverglow`: config.json, stats.json (live stats), stats_import.json (imported Spotify history),

@@ -262,5 +262,8 @@
  "dlg_ok": "Connected ✓",
  "dlg_connect": "Connect",
  "dlg_close": "Close",
- "sl_hours": "Hours"
+ "sl_hours": "Hours",
+ "date": "{d} {m} {y}",
+ "months_of": "January February March April May June July August September October November December",
+ "running": "Coverglow is already running."
 }

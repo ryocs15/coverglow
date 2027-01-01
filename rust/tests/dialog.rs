@@ -370,6 +370,8 @@ fn a_double_click_opens_spotify() {
 fn release_dates_are_written_out() {
     let (en, tr) = (Lang::En, Lang::Tr);
     assert_eq!([release_date("2025-03-14", true, en), release_date("2025-03-14", true, tr)], ["14 March 2025", "14 Mart 2025"]);
+    let [es, pl] = [Lang::Es, Lang::Pl].map(|lang| release_date("2025-03-14", true, lang));
+    assert_eq!([es, pl], ["14 de marzo de 2025", "14 marca 2025"]);
     for odd in ["2025", "2025-03", "2025-13-40", "?"] {
         assert_eq!([release_date(odd, true, en), release_date(odd, false, en)], [odd, odd]);
     }

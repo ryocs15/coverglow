@@ -5,7 +5,11 @@ use std::fmt::Display;
 
 /// 1234567 -> "1,234,567" (English) / "1.234.567" (Turkish).
 pub fn fmt_int(n: i64, lang: Lang) -> String {
-    let sep = if lang == Lang::En { ',' } else { '.' };
+    let sep = match lang {
+        Lang::En => ',',
+        Lang::Pl => '\u{A0}',
+        Lang::Tr | Lang::Es => '.',
+    };
     let digits = n.unsigned_abs().to_string();
     let mut out = String::from(if n < 0 { "-" } else { "" });
     for (i, c) in digits.chars().enumerate() {
@@ -17,9 +21,14 @@ pub fn fmt_int(n: i64, lang: Lang) -> String {
     out
 }
 
-/// 80 -> "80%" (English) / "%80" (Turkish).
+/// 80 -> "80%", in Turkish "%80".
 pub fn fmt_percent(n: impl Display, lang: Lang) -> String {
-    if lang == Lang::En { format!("{n}%") } else { format!("%{n}") }
+    if lang == Lang::Tr { format!("%{n}") } else { format!("{n}%") }
+}
+
+/// 3.5 -> "3.5" (English) / "3,5" (the others).
+pub fn fmt_decimal(text: String, lang: Lang) -> String {
+    if lang == Lang::En { text } else { text.replace('.', ",") }
 }
 
 pub fn fmt_dur(sec: f64, lang: Lang) -> String {

@@ -262,5 +262,8 @@
  "dlg_ok": "Bağlandı ✓",
  "dlg_connect": "Bağla",
  "dlg_close": "Kapat",
- "sl_hours": "Saat"
+ "sl_hours": "Saat",
+ "date": "{d} {m} {y}",
+ "months_of": "Ocak Şubat Mart Nisan Mayıs Haziran Temmuz Ağustos Eylül Ekim Kasım Aralık",
+ "running": "Coverglow zaten çalışıyor."
 }

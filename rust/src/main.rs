@@ -2,7 +2,7 @@
 
 use coverglow::app::{App, Desktop};
 use coverglow::config::Config;
-use coverglow::lang::{Lang, default_lang};
+use coverglow::lang::{default_lang, t_in};
 use coverglow::log::{self, monotonic};
 use coverglow::media::{Gsmtc, Media};
 use coverglow::net::Net;
@@ -25,12 +25,9 @@ fn main() {
     };
     if running {
         // say so instead of ending silently (a second copy, e.g. a fresh download, looks broken)
-        let text = match default_lang() {
-            Lang::Tr => w!("Coverglow zaten çalışıyor."),
-            Lang::En => w!("Coverglow is already running."),
-        };
-        // SAFETY: constant strings.
-        unsafe { MessageBoxW(None, text, w!("Coverglow"), MB_ICONINFORMATION) };
+        let text = HSTRING::from(t_in(default_lang(), "running", &[]));
+        // SAFETY: both strings live until it returns.
+        unsafe { MessageBoxW(None, &text, w!("Coverglow"), MB_ICONINFORMATION) };
         return;
     }
 

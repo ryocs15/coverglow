@@ -506,7 +506,7 @@ fn defaults_match_python() {
         let want = if off { &json!(false) } else { value };
         assert_eq!(app.config().get(key).as_ref(), Some(want), "{key}");
     }
-    assert!(["tr", "en"].contains(&app.config().get("lang").unwrap().as_str().unwrap()));
+    assert!(["tr", "en", "es", "pl"].contains(&app.config().get("lang").unwrap().as_str().unwrap()));
 }
 
 #[test]
@@ -915,6 +915,12 @@ fn the_language_changes_everywhere() {
     t.menu_event(Event::Key(Key::Back));
     t.pass(0.3);
     assert!(t.app.menu_row("Görünüm").is_some());
+    t.choose("Dil");
+    t.choose("Polski");
+    assert_eq!(t.cfg("lang"), "pl");
+    t.menu_event(Event::Key(Key::Back));
+    t.pass(0.3);
+    assert!(t.app.menu_row("Wygląd").is_some());
 }
 
 #[test]

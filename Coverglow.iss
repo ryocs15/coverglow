@@ -27,10 +27,14 @@ LicenseFile=LICENSE
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "tr"; MessagesFile: "compiler:Languages\Turkish.isl"
+Name: "es"; MessagesFile: "compiler:Languages\Spanish.isl"
+Name: "pl"; MessagesFile: "compiler:Languages\Polish.isl"
 
 [CustomMessages]
 en.DelData=Also delete your Coverglow settings, stats and listening history?
 tr.DelData=Coverglow ayarların, istatistiklerin ve dinleme geçmişin de silinsin mi?
+es.DelData=¿Borrar también tus ajustes, estadísticas e historial de escucha de Coverglow?
+pl.DelData=Usunąć też ustawienia, statystyki i historię słuchania Coverglow?
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked

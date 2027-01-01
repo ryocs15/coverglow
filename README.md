@@ -50,7 +50,7 @@
 - **Share card:** copies an image of the current track to the clipboard.
 - **Works offline:** the queue, playlists, lyrics and covers are kept on disk, so they show right after startup and while the internet is down (marked *Offline*).
 - **Light on data:** replies are compressed and the queue is only checked often while the Up next tab is on screen.
-- **Two UI languages:** English and Turkish, picked from the Windows display language.
+- **Four UI languages:** English, Turkish, Spanish and Polish, picked from the Windows display language.
 
 ### Design languages
 

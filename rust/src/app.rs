@@ -164,7 +164,7 @@ fn set_defaults(cfg: &Config) {
         "fps": 60, "ui": "material", "memory": true, "startup": true, "react": true, "duck": alone,
         "osd": true, "duck_apps": ["discord.exe"], "duck_level": 30, "lyrics_off": {},
         "alarm": {"on": false, "time": "08:00"}, "stats_period": "7", "stats_list": "artists",
-        "lang": if default_lang() == Lang::Tr { "tr" } else { "en" },
+        "lang": default_lang().code(),
     });
     if let Value::Object(defaults) = defaults {
         defaults.into_iter().for_each(|(k, v)| cfg.set_default(&k, v));
@@ -326,7 +326,7 @@ fn make_look(cfg: &Config, dpi: f64, light: bool) -> Look {
         accent: accent(&text(cfg, "accent")),
         background: Background::from_config(&text(cfg, "bg")),
         scale: dpi * number(cfg, "scale", 0.85).clamp(SCALE_MIN, SCALE_MAX),
-        lang: if text(cfg, "lang") == "en" { Lang::En } else { Lang::Tr },
+        lang: Lang::from_code(&text(cfg, "lang")),
     }
 }
 
