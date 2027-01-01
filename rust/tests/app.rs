@@ -1272,6 +1272,31 @@ fn a_card_without_room_below_moves_up_smoothly() {
 }
 
 #[test]
+fn the_card_comes_back_to_where_it_was_put() {
+    let mut t = start(json!({"mini": true, "show_queue": true, "list_tab": "stats", "x": 300, "y": 500}), song("S", false));
+    t.pass(1.0);
+    let toggle = |t: &mut Test| {
+        t.event(Event::DoubleClick { x: 200, y: 8, screen: (0, 0) });
+        t.event(Event::Release { x: 200, y: 8 });
+        t.pass(1.0);
+        t.w().at
+    };
+    assert_eq!([toggle(&mut t), toggle(&mut t)], [(300, 466), (300, 500)]);
+    // also when other heights came in between
+    toggle(&mut t);
+    t.click_on(Hit::Collapse);
+    t.pass(1.0);
+    assert_eq!(toggle(&mut t), (300, 500));
+    // put elsewhere while it is open: that place counts from now on
+    toggle(&mut t);
+    t.event(Event::Press { x: 200, y: 8, screen: (500, 508) });
+    t.event(Event::Move { x: 200, y: 8, screen: (500, 108) });
+    t.event(Event::Release { x: 200, y: 8 });
+    assert_eq!(t.w().at, (300, 100));
+    assert_eq!([toggle(&mut t), toggle(&mut t)], [(300, 100), (300, 100)]);
+}
+
+#[test]
 fn a_long_title_scrolls_in_mini_mode() {
     let mut st = song("A Very Long Title That Never Ends (Remastered 2011) [feat. Somebody Else]", false);
     st.art_changed = false;

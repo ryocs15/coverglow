@@ -246,6 +246,9 @@ pub struct App<D> {
     transition_drawn: f64,
     /// Height of the card on the screen.
     shown_h: Option<i32>,
+    /// Top edge and height of the card where the user put it, and where the last change of height
+    /// led from there. Every change starts from it, so the card comes back.
+    home: Option<(i32, i32, (i32, i32))>,
     /// Where the window has to go because of that, with the next picture that fits.
     move_to: Option<(i32, i32)>,
     /// Mini mode's scrolling title, since when it scrolls, and how far it was drawn.
@@ -389,6 +392,7 @@ impl<D: Desktop> App<D> {
             transition: None,
             transition_drawn: f64::NEG_INFINITY,
             shown_h: None,
+            home: None,
             move_to: None,
             scrolling: None,
             menu: None,
@@ -831,8 +835,12 @@ impl<D: Desktop> App<D> {
         let Some(old) = old.filter(|old| *old != h && self.drag_window.is_none()) else { return };
         let at = self.d.position();
         let (x, y) = self.next_place();
+        // somewhere else by now: it was moved
+        let home = self.home.filter(|(.., led_to)| *led_to == (x, y));
+        let (y, old) = home.map_or((y, old), |(y, h, _)| (y, h));
         if let Some(m) = monitor_at((x + self.card().0 / 2, y + old / 2), &self.d.monitors()) {
             let top = grow(y, old, h, m.work);
+            self.home = Some((y, old, (x, top)));
             self.move_to = ((x, top) != at).then_some((x, top));
         }
     }
